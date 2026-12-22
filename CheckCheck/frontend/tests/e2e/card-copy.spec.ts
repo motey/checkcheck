@@ -83,7 +83,7 @@ async function openCard(page: Page, title: string) {
 }
 
 async function openKebab(dialog: ReturnType<Page["locator"]>) {
-  await dialog.locator('button:has([class*="ellipsis-vertical"])').first().click();
+  await dialog.locator("[data-testid=card-options-menu]").click();
 }
 
 /** A card with three items (`one`, `two`, `three`), `one` and `three` checked, and a label. */

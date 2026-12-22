@@ -39,6 +39,7 @@ from checkcheckserver.db.checklist import CheckListCRUD
 from checkcheckserver.db.checklist_position import CheckListPositionCRUD
 from checkcheckserver.db.checklist_label import ChecklistLabelCRUD
 from checkcheckserver.db.checklist_item import CheckListItemCRUD
+from checkcheckserver.item_tree import ItemTree
 from checkcheckserver.model.checklist import CheckList, CheckListCopyRequest
 from checkcheckserver.model.checklist_position import CheckListPosition
 from checkcheckserver.model.checklist_label import CheckListLabel
@@ -151,7 +152,7 @@ async def copy_checklist(
     name_suffix: str,
     source_items: Sequence[CheckListItem],
     keep_checked_state: bool,
-    tombstone_source_items: bool,
+    move_out_of: Optional[ItemTree] = None,
     checklist_crud: CheckListCRUD,
     checklist_position_crud: CheckListPositionCRUD,
     checklist_label_crud: ChecklistLabelCRUD,
@@ -162,8 +163,10 @@ async def copy_checklist(
     position, caller's labels, ``my_permission = owner``).
 
     ``keep_checked_state=False`` unchecks every copy (duplicate); ``True`` keeps
-    each item's state (move). ``tombstone_source_items=True`` soft-deletes the
-    originals in the same transaction (move)."""
+    each item's state (move). ``move_out_of`` (move) is the item tree of the whole
+    source card: the originals are soft-deleted in the same transaction, and a
+    subitem that is separated from its item, on either card, becomes a normal
+    item."""
     session = checklist_crud.session
     item_ids = await _resolve_item_ids(request, source_items, checklist_item_crud)
     # The caller's own labels on the source (labels are per user; another
@@ -212,7 +215,11 @@ async def copy_checklist(
             CheckListItemPosition(
                 checklist_item_id=new_item_id,
                 index=source_item.position.index,
-                indentation=source_item.position.indentation,
+                indentation=(
+                    source_item.position.indentation
+                    if move_out_of is None
+                    else int(move_out_of.parent[source_item.id] in item_ids)
+                ),
             )
         )
         session.add(
@@ -225,10 +232,11 @@ async def copy_checklist(
         session.add(
             CheckListLabel(checklist_id=card.id, label_id=label.id, user_id=user_id)
         )
-    if tombstone_source_items:
+    if move_out_of is not None:
         # Tombstone the parent item rows only; their state/position children stay,
         # masked by the tombstone (hard-deleting a child in this session would trip
         # the cascade crash, see the tombstone notes in docs/development.md).
+        checklist_item_crud.stage_outdent(move_out_of.orphaned_by(set(item_ids)))
         now = naive_utc_now()
         for source_item in source_items:
             source_item.deleted_at = now

@@ -6,7 +6,7 @@
 import { test as setup, expect } from "@playwright/test";
 import { resolve } from "path";
 
-const AUTH_STATE_FILE = resolve(__dirname, ".auth/state.json");
+const AUTH_STATE_FILE = resolve(import.meta.dirname, ".auth/state.json");
 
 // Credentials match start_e2e_server.py / provisioning_data/test_users.yaml
 export const ADMIN = { username: "admin3", password: "password123" };

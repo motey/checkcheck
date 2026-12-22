@@ -10,11 +10,15 @@
       :can-check="canCheck"
       :can-edit="canEdit"
       edit-mode
+      :level="level"
+      :can-indent="canIndent"
       :show-drag-handle="canEdit"
       @toggle="emit('toggle')"
       @update:text="onTextInput"
       @delete="(focusPrev: boolean) => emit('delete', focusPrev)"
       @add-after="emit('add-after')"
+      @indent="emit('indent')"
+      @outdent="emit('outdent')"
     />
   </div>
 </template>
@@ -29,17 +33,22 @@
 import { ref } from "vue";
 import type { PropType } from "vue";
 import { useDebounceFn } from "@vueuse/core";
+import type { ItemLevel } from "@/utils/itemTree";
 
 const props = defineProps({
   item: { type: Object as PropType<CheckListItemType>, required: true },
   canCheck: { type: Boolean, default: false },
   canEdit: { type: Boolean, default: false },
+  level: { type: Number as PropType<ItemLevel>, default: 0 },
+  canIndent: { type: Boolean, default: false },
 });
 
 const emit = defineEmits<{
   toggle: [];
   delete: [focusPrev: boolean];
   "add-after": [];
+  indent: [];
+  outdent: [];
   "update-text": [string];
 }>();
 

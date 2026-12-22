@@ -46,6 +46,13 @@ from checkcheckserver.api.share_password import (
 from checkcheckserver.api.routes.routes_checklist_share import (
     require_public_links_enabled,
 )
+from checkcheckserver.api.routes.routes_checklist_item import BulkItemOpResult
+from checkcheckserver.api.routes.routes_checklist_item_pos import (
+    apply_set_item_positions,
+)
+from checkcheckserver.api.routes.routes_checklist_item_state import (
+    apply_set_items_checked,
+)
 from checkcheckserver.api.share_ops import ensure_position
 from checkcheckserver.model.checklist import CheckListApiWithSubObj
 from checkcheckserver.db.checklist import CheckListCRUD
@@ -64,6 +71,7 @@ from checkcheckserver.model.checklist_item import (
     CheckListItemUpdate,
 )
 from checkcheckserver.model.checklist_item_position import (
+    CheckListItemPositionsBulkUpdate,
     CheckListItemPositionCreate,
     CheckListItemPositionApiCreate,
     CheckListItemPositionApiUpdate,
@@ -71,6 +79,7 @@ from checkcheckserver.model.checklist_item_position import (
     CheckListItemPositionPublicWithoutChecklistID,
 )
 from checkcheckserver.model.checklist_item_state import (
+    CheckListItemsSetChecked,
     CheckListItemStateCreate,
     CheckListItemStateUpdate,
     CheckListItemStateWithoutChecklistID,
@@ -584,7 +593,10 @@ async def delete_public_checklist_item(
     # Soft delete (WI-2) — the public edit surface tombstones like the authed one.
     # verify_item_belongs_to_public_checklist has already 410'd an already-deleted
     # item, so here the item is guaranteed live.
-    await checklist_item_crud.soft_delete(id_=checklist_item_id)
+    # Its subitems stay and become normal items.
+    await checklist_item_crud.delete_item(
+        checklist_id=checklist_id, item_id=checklist_item_id
+    )
     await sync_crud.create(
         SyncNotification(
             cl_id=checklist_id, cli_id=checklist_item_id, upd_prop="item_deleted"
@@ -634,3 +646,46 @@ async def update_public_checklist_item_position(
         )
     )
     return result
+
+
+@fast_api_checklist_public_router.post(
+    "/public/checklist/{token}/items/set-checked",
+    response_model=BulkItemOpResult,
+    description=(
+        "Check or uncheck certain items together with all their subitems on a "
+        "publicly shared checklist (anonymous, check)."
+    ),
+)
+async def set_public_items_checked(
+    body: CheckListItemsSetChecked,
+    checklist_access: UserChecklistAccess = Security(
+        require_public_checklist_permission(ChecklistAccessLevel.check)
+    ),
+    checklist_item_crud: CheckListItemCRUD = Depends(CheckListItemCRUD.get_crud),
+    sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
+) -> BulkItemOpResult:
+    return await apply_set_items_checked(
+        checklist_access.checklist.id, body, checklist_item_crud, sync_crud
+    )
+
+
+@fast_api_checklist_public_router.post(
+    "/public/checklist/{token}/items/set-positions",
+    response_model=BulkItemOpResult,
+    description=(
+        "Set the position (index and/or indentation) of several items on a "
+        "publicly shared checklist, e.g. an item moved together with its subitems "
+        "(anonymous, edit)."
+    ),
+)
+async def set_public_item_positions(
+    body: CheckListItemPositionsBulkUpdate,
+    checklist_access: UserChecklistAccess = Security(
+        require_public_checklist_permission(ChecklistAccessLevel.edit)
+    ),
+    checklist_item_crud: CheckListItemCRUD = Depends(CheckListItemCRUD.get_crud),
+    sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
+) -> BulkItemOpResult:
+    return await apply_set_item_positions(
+        checklist_access.checklist.id, body, checklist_item_crud, sync_crud
+    )

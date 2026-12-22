@@ -12,7 +12,7 @@ import { mkdir } from "fs/promises";
 import { resolve, dirname } from "path";
 
 /** docs/screenshots/ resolved from CheckCheck/frontend/tests/screenshots/. */
-export const SHOTS_DIR = resolve(__dirname, "../../../../docs/screenshots");
+export const SHOTS_DIR = resolve(import.meta.dirname, "../../../../docs/screenshots");
 
 export type Theme = "light" | "dark";
 

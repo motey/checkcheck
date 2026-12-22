@@ -21,7 +21,7 @@ import { test, expect, type Page, type BrowserContext, type APIRequestContext } 
 import { resolve } from "path";
 import { waitForSyncLive } from "./helpers/sync";
 
-const AUTH_STATE_FILE = resolve(__dirname, ".auth/state.json");
+const AUTH_STATE_FILE = resolve(import.meta.dirname, ".auth/state.json");
 
 async function apiPost(req: APIRequestContext, path: string, body: object) {
   const res = await req.post(path, { data: body, headers: { "Content-Type": "application/json" } });

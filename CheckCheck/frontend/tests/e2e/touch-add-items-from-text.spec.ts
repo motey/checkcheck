@@ -25,6 +25,7 @@ test.describe("touch add items from text", () => {
   });
 
   test("the dialog fills the screen and its buttons stay above the keyboard", async ({ page }) => {
+    test.setTimeout(60_000);
     const name = `TouchAddText-${Date.now()}`;
     const cl = await apiPost(page, "/api/checklist", { name });
     cleanup.push(cl.id);
@@ -36,7 +37,7 @@ test.describe("touch add items from text", () => {
     await expect(editor).toBeVisible({ timeout: 5_000 });
     await editor.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
 
-    await editor.locator('button:has([class*="ellipsis-vertical"])').first().tap();
+    await editor.locator("[data-testid=card-options-menu]").tap();
     await page.getByRole("menuitem", { name: "Add items from text", exact: true }).tap();
     const form = page.getByTestId("add-items-from-text");
     await expect(form).toBeVisible();
@@ -59,10 +60,12 @@ test.describe("touch add items from text", () => {
 
     await confirm.tap();
     await expect(form).toHaveCount(0, { timeout: 5_000 });
+    // The items are created one request after the other: on a loaded machine that
+    // takes a good 10 s.
     await expect
       .poll(
         async () => (await (await page.request.get(`/api/checklist/${cl.id}/item?limit=999999`)).json()).items.length,
-        { timeout: 10_000 }
+        { timeout: 30_000 }
       )
       .toBe(30);
   });

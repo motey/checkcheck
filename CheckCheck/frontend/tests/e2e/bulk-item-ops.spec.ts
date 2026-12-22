@@ -63,7 +63,7 @@ async function openCardByTitle(page: Page, clName: string) {
 
 // Open the card's kebab (⋮) menu (the ellipsis-vertical button in the footer).
 async function openKebab(page: Page, dialog: ReturnType<Page["locator"]>) {
-  await dialog.locator('button:has([class*="ellipsis-vertical"])').first().click();
+  await dialog.locator("[data-testid=card-options-menu]").click();
 }
 
 test.describe("bulk item operations", () => {

@@ -49,7 +49,7 @@ async function openCardByTitle(page: Page, clName: string) {
 }
 
 async function openAddFromText(page: Page, dialog: ReturnType<Page["locator"]>) {
-  await dialog.locator('button:has([class*="ellipsis-vertical"])').first().click();
+  await dialog.locator("[data-testid=card-options-menu]").click();
   await page.getByRole("menuitem", { name: "Add items from text", exact: true }).click();
   const textarea = page.getByTestId("add-items-text");
   await expect(textarea).toBeVisible();
@@ -141,7 +141,7 @@ test.describe("add items from text", () => {
     // Copy from the source card.
     let dialog = await openCardByTitle(page, `CopySource-${tag}`);
     await expect(dialog.locator("[data-testid=item-row]")).toHaveCount(3, { timeout: 5_000 });
-    await dialog.locator('button:has([class*="ellipsis-vertical"])').first().click();
+    await dialog.locator("[data-testid=card-options-menu]").click();
     await page.getByRole("menuitem", { name: "Copy list as text", exact: true }).click();
     await expect(page.getByText("List copied", { exact: true })).toBeVisible({ timeout: 5_000 });
     const copied = await page.evaluate(() => navigator.clipboard.readText());

@@ -38,18 +38,34 @@ log = get_logger()
 config = Config()
 
 
+INDENTATION_DESCRIPTION = (
+    "0 = item, 1 = subitem of the nearest item with indentation 0 above it. There "
+    "is exactly one level of subitems."
+)
+
+
 class CheckListItemPositionApiCreate(BaseTable, table=False):
     index: Optional[float] = Field(default=None, description="Position of the item")
     indentation: Optional[NonNegativeInt] = Field(
-        default=0,
-        description="To define 'sub'-items you can define an indentation level",
+        default=0, le=1, description=INDENTATION_DESCRIPTION
     )
 
 
 class CheckListItemPositionApiUpdate(CheckListItemPositionApiCreate, table=False):
     indentation: Optional[NonNegativeInt] = Field(
-        default=None,
-        description="To define 'sub'-items you can define an indentation level",
+        default=None, le=1, description=INDENTATION_DESCRIPTION
+    )
+
+
+class CheckListItemPositionBulkEntry(CheckListItemPositionApiUpdate, table=False):
+    """One item of a bulk position write; omitted fields stay as they are."""
+
+    id: uuid.UUID = Field(description="The checklist item to place.")
+
+
+class CheckListItemPositionsBulkUpdate(BaseTable, table=False):
+    items: List[CheckListItemPositionBulkEntry] = Field(
+        description="The new positions. Items that no longer exist are skipped."
     )
 
 
@@ -58,7 +74,7 @@ class CheckListItemPositionUpdate(CheckListItemPositionApiCreate, table=False):
     index: Optional[float] = Field(default=None, description="Position of the item")
     indentation: Optional[NonNegativeInt] = Field(
         default=0,
-        description="To define 'sub'-items you can define an indentation level",
+        description=INDENTATION_DESCRIPTION,
     )
 
 
@@ -81,7 +97,7 @@ class CheckListItemPosition(CheckListItemPositionCreate, TimestampedModel, table
         description="Position of the item. Lowest index means first in list."
     )
     indentation: NonNegativeInt = Field(
-        description="To define 'sub'-items you can define an indentation level",
+        description=INDENTATION_DESCRIPTION,
     )
     checklist_item_id: uuid.UUID = Field(
         foreign_key="checklist_item.id", primary_key=True, ondelete="CASCADE"
@@ -100,7 +116,7 @@ class CheckListItemPositionPublicWithoutChecklistID(
 ):
     index: float = Field(description="Position of the item")
     indentation: NonNegativeInt = Field(
-        description="To define 'sub'-items you can define an indentation level",
+        description=INDENTATION_DESCRIPTION,
     )
     updated_at: datetime.datetime
     checklist_item_id: uuid.UUID = Field(

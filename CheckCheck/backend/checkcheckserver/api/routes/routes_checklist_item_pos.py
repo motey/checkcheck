@@ -39,6 +39,7 @@ from checkcheckserver.model.checklist_item_position import (
     CheckListItemPositionUpdate,
     CheckListItemPositionApiCreate,
     CheckListItemPositionApiUpdate,
+    CheckListItemPositionsBulkUpdate,
     CheckListItemPositionPublicWithoutChecklistID,
 )
 from checkcheckserver.model.checklist_item_state import (
@@ -58,6 +59,11 @@ from checkcheckserver.model.checklist_item import (
     CheckListItemUpdate,
     CheckListItemCreate,
     CheckListItemRead,
+)
+
+from checkcheckserver.api.routes.routes_checklist_item import (
+    BulkItemOpResult,
+    bulk_item_op_result,
 )
 
 from checkcheckserver.config import Config
@@ -146,6 +152,47 @@ async def update_checklist_item_position(
         cl_id=checklist_access.checklist.id, cli_id=checklist_item_id, upd_prop="item_position"
     ))
     return result
+
+
+@fast_api_checklist_item_pos_router.post(
+    "/checklist/{checklist_id}/items/set-positions",
+    response_model=BulkItemOpResult,
+    description=(
+        "Set the position (index and/or indentation) of several items in a single "
+        "operation, e.g. an item moved together with its subitems. Requires "
+        "'edit'. Offline-safe (one outbox op); idempotent on replay, items that no "
+        "longer exist are skipped."
+    ),
+)
+async def set_item_positions(
+    body: CheckListItemPositionsBulkUpdate,
+    checklist_access: UserChecklistAccess = Security(
+        require_checklist_permission(ChecklistAccessLevel.edit)
+    ),
+    checklist_item_crud: CheckListItemCRUD = Depends(CheckListItemCRUD.get_crud),
+    sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
+) -> BulkItemOpResult:
+    return await apply_set_item_positions(
+        checklist_access.checklist.id, body, checklist_item_crud, sync_crud
+    )
+
+
+async def apply_set_item_positions(
+    checklist_id: uuid.UUID,
+    body: CheckListItemPositionsBulkUpdate,
+    checklist_item_crud: CheckListItemCRUD,
+    sync_crud: SyncNotifiationCRUD,
+) -> BulkItemOpResult:
+    """Shared by the authed route and its public link twin."""
+    affected = await checklist_item_crud.set_item_positions(
+        checklist_id=checklist_id, entries=body.items
+    )
+    if affected:
+        # One card-level poke for the whole batch (cli_id None).
+        await sync_crud.create(SyncNotification(
+            cl_id=checklist_id, cli_id=None, upd_prop="item_position"
+        ))
+    return await bulk_item_op_result(checklist_item_crud, checklist_id, affected)
 
 
 @fast_api_checklist_item_pos_router.put(

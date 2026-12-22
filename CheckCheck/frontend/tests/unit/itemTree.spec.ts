@@ -1,0 +1,180 @@
+// The subitem rules (issue #48). Lists are written as an outline: "A" is an item,
+// "-a" a subitem, a trailing "*" marks it as checked.
+import { describe, expect, it } from "vitest";
+import {
+  buildItemTree,
+  itemGroup,
+  itemRows,
+  planAddAfter,
+  planDrop,
+  planIndent,
+  planOrphans,
+  planOutdent,
+  planTakeSlot,
+  type PositionWrite,
+} from "@/utils/itemTree";
+
+interface Item {
+  id: string;
+  position: { index: number; indentation: number };
+  state: { checked: boolean };
+}
+
+function card(outline: string): Item[] {
+  return outline.split(" ").map((entry, i) => ({
+    id: entry.replace(/[-*]/g, ""),
+    position: { index: i + 1, indentation: entry.startsWith("-") ? 1 : 0 },
+    state: { checked: entry.endsWith("*") },
+  }));
+}
+
+function outline(items: Item[]): string {
+  return buildItemTree(items)
+    .map((n) => `${"-".repeat(n.item.position.indentation)}${n.item.id}${n.item.state.checked ? "*" : ""}`)
+    .join(" ");
+}
+
+/** The outline after applying the writes. */
+function after(items: Item[], writes: PositionWrite[]): string {
+  return outline(
+    items.map((it) => {
+      const { id: _id, ...pos } = writes.find((w) => w.id === it.id) ?? { id: it.id };
+      return { ...it, position: { ...it.position, ...pos } };
+    })
+  );
+}
+
+const ids = (items: Item[], checked: boolean | null = null) => itemRows(items, checked).map((r) => r.item.id);
+
+/** Drag `moved` so that it ends up right below `above` (null = top) in the shown list. */
+function drop(items: Item[], moved: string, above: string | null, checked: boolean | null = null): string {
+  const shown = ids(items, checked).filter((id) => id !== moved);
+  shown.splice(above === null ? 0 : shown.indexOf(above) + 1, 0, moved);
+  return after(items, planDrop(items, shown, moved));
+}
+
+describe("levels and groups", () => {
+  it("attaches a subitem to the nearest item above, and never indents the first item", () => {
+    const tree = buildItemTree(card("-A -a B -b"));
+    expect(tree.map((n) => [n.item.id, n.level, n.parent?.id ?? null])).toEqual([
+      ["A", 0, null],
+      ["a", 1, "A"],
+      ["B", 0, null],
+      ["b", 1, "B"],
+    ]);
+    expect(itemGroup(card("A -a -b B"), "A").map((i) => i.id)).toEqual(["A", "a", "b"]);
+    expect(itemGroup(card("A -a -b B"), "a").map((i) => i.id)).toEqual(["a"]);
+  });
+});
+
+describe("itemRows", () => {
+  const rows = (outlineText: string, checked: boolean | null) =>
+    itemRows(card(outlineText), checked).map(
+      (r) => `${r.contextParent ? `(${r.contextParent.id}) ` : ""}${"-".repeat(r.level)}${r.item.id}`
+    );
+
+  it("shows the parent once above subitems that are in the other list", () => {
+    expect(rows("A -a* -b* B -c*", true)).toEqual(["(A) -a", "-b", "(B) -c"]);
+    expect(rows("A* -a -b* B", false)).toEqual(["(A) -a", "B"]);
+    expect(rows("A* -a* B", true)).toEqual(["A", "-a"]);
+    expect(rows("A -a* B", null)).toEqual(["A", "-a", "B"]);
+  });
+
+  it("offers indent to every normal item but the first shown one", () => {
+    expect(itemRows(card("X* A -a B"), false).map((r) => r.canIndent)).toEqual([false, false, true]);
+  });
+});
+
+describe("planDrop", () => {
+  it("moves an item together with its subitems", () => {
+    const items = card("A -a -b B C");
+    expect(drop(items, "A", "B")).toBe("B A -a -b C");
+    expect(drop(items, "A", "C")).toBe("B C A -a -b");
+    expect(drop(card("B C A -a"), "A", null)).toBe("A -a B C");
+  });
+
+  it("never splits another group", () => {
+    expect(drop(card("A -a -b B"), "B", "a")).toBe("A -a -b B");
+    expect(planDrop(card("A -a -b B"), ["A", "a", "B", "b"], "B")).toEqual([]);
+    expect(drop(card("B -c A -a -b"), "B", "A")).toBe("A -a -b B -c");
+  });
+
+  it("moves a subitem alone; it belongs to what is above it, at the top it is an item", () => {
+    expect(drop(card("A -a -b B"), "a", "B")).toBe("A -b B -a");
+    expect(drop(card("A -a -b B"), "b", "A")).toBe("A -b -a B");
+    expect(drop(card("A -a B"), "a", null)).toBe("a A B");
+  });
+
+  it("keeps hidden checked items with their group", () => {
+    // Open list shows A B: the checked subitem of A travels along, and B lands
+    // behind A's hidden one.
+    expect(drop(card("A -a* B"), "A", "B", false)).toBe("B A -a*");
+    expect(drop(card("B A -a*"), "B", "A", false)).toBe("A -a* B");
+    // Checked list shows (A) a, c: dropped at the top, c does not capture a.
+    expect(drop(card("A -a* B -c*"), "c", null, true)).toBe("c* A -a* B");
+  });
+
+  it("keeps the old first item an item when something lands above it", () => {
+    expect(drop(card("-A B"), "B", null)).toBe("B A");
+  });
+
+  it("spreads a moved group between its neighbours", () => {
+    const writes = planDrop(card("A -a B C"), ["B", "A", "a", "C"], "A");
+    expect(writes).toEqual([
+      { id: "A", index: 3 + 1 / 3 },
+      { id: "a", index: 3 + 2 / 3 },
+    ]);
+    expect(planDrop(card("A -a B"), ["B", "A", "a"], "A")).toEqual([
+      { id: "A", index: 3.4 },
+      { id: "a", index: 3.8 },
+    ]);
+  });
+});
+
+describe("indent and outdent", () => {
+  const indent = (text: string, id: string, checked: boolean | null = null) => {
+    const items = card(text);
+    return after(items, planIndent(items, ids(items, checked), id));
+  };
+
+  it("indents an item, with its subitems, under the item above", () => {
+    expect(indent("A B -b C", "B")).toBe("A -B -b C");
+    expect(indent("A -a B", "B")).toBe("A -a -B");
+    expect(indent("A B", "A")).toBe("A B");
+  });
+
+  it("attaches to the item above in the shown list, not to a hidden checked one", () => {
+    expect(indent("A X* -x* B -b", "B", false)).toBe("A -B -b X* -x*");
+    expect(indent("X* A B", "A", false)).toBe("X* A B");
+    // The row above is itself a subitem of a hidden item.
+    expect(indent("X* -x B", "B", false)).toBe("X* -x -B");
+  });
+
+  it("outdenting in the middle of a group splits it", () => {
+    const items = card("A -a -b -c");
+    expect(after(items, planOutdent(items, "b"))).toBe("A -a b -c");
+    expect(planOutdent(items, "A")).toEqual([]);
+  });
+});
+
+describe("other plans", () => {
+  it("outdents what a deleted item leaves behind", () => {
+    expect(planOrphans(card("A -a* -b B -c"), new Set(["A", "a"]))).toEqual([{ id: "b", indentation: 0 }]);
+  });
+
+  it("adds a new item at the level Enter implies", () => {
+    const items = card("A -a -b B");
+    expect(planAddAfter(items, "A")).toEqual({ index: 1.5, indentation: 1 });
+    expect(planAddAfter(items, "b")).toEqual({ index: 3.5, indentation: 1 });
+    expect(planAddAfter(items, "B")).toEqual({ index: 4.4, indentation: 0 });
+  });
+
+  it("puts a revived item into the slot and level of the typed one", () => {
+    const take = (text: string, moved: string, target: string) => {
+      const items = card(text);
+      return after(items, planTakeSlot(items, moved, target));
+    };
+    expect(take("A -new B M -m", "M", "new")).toBe("A -M -m -new B");
+    expect(take("A -m B new", "m", "new")).toBe("A B m new");
+  });
+});

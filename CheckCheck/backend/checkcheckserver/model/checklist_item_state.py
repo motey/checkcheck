@@ -42,6 +42,15 @@ class CheckListItemStateUpdate(BaseTable, table=False):
     checked: bool = Field(default=False)
 
 
+class CheckListItemsSetChecked(BaseTable, table=False):
+    """Bulk tick/untick of certain items (and always of their subitems)."""
+
+    item_ids: List[uuid.UUID] = Field(
+        description="The items to change. Items that no longer exist are skipped."
+    )
+    checked: bool = Field()
+
+
 class CheckListItemStateApiCreate(CheckListItemStateUpdate, table=False):
     pass
 

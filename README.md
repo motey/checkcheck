@@ -34,6 +34,8 @@ See more in the [screenshot gallery](docs/screenshots.md).
 ## Features
 
 - **Checklists.** Make lists and check things off.
+- **Subitems**. Indent items below another one. Ticking or moving an item takes its
+  subitems along.
 - **Drag and Drop**. Sort your cards and the items by drag and drop.
 - **Card actions.** Duplicate a card for a recurring list, move the checked
   items to a new card, check or uncheck all items, sort items by name, remove
@@ -191,10 +193,6 @@ counts. The Playwright end-to-end suite needs a full stack and runs locally via
 
 
 ## Roadmap
-
-Missing features, that i will integrate soon...
-
-* Subitems/Itemgroups
 
 ### Ideas
 

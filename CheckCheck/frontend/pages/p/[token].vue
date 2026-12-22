@@ -117,21 +117,25 @@
                   <CardPartsItemList
                     ref="uncheckedList"
                     data-testid="public-unchecked-items"
-                    :items="separated ? uncheckedItems : allItems"
+                    :rows="mainRows"
                     :enable-drag="canEdit"
                     :show-add-row="canEdit"
                     @reorder="reorderItems"
                   >
-                    <template #item="{ item, registerRef }">
+                    <template #item="{ item, level, canIndent, registerRef }">
                       <PublicChecklistItem
                         :ref="registerRef"
                         :item="item"
                         :can-check="canCheck"
                         :can-edit="canEdit"
+                        :level="level"
+                        :can-indent="canIndent"
                         @toggle="toggleItem(item)"
                         @update-text="(t: string) => updateItemText(item, t)"
                         @delete="deleteItem(item)"
                         @add-after="onAddAfter(item)"
+                        @indent="indentItem(item, mainRows)"
+                        @outdent="outdentItem(item)"
                       />
                     </template>
                     <template #add>
@@ -150,20 +154,24 @@
                 <template #checked>
                   <CardPartsItemList
                     data-testid="public-checked-items"
-                    :items="checkedItems"
+                    :rows="checkedRows"
                     :enable-drag="canEdit"
                     @reorder="reorderItems"
                   >
-                    <template #item="{ item, registerRef }">
+                    <template #item="{ item, level, canIndent, registerRef }">
                       <PublicChecklistItem
                         :ref="registerRef"
                         :item="item"
                         :can-check="canCheck"
                         :can-edit="canEdit"
+                        :level="level"
+                        :can-indent="canIndent"
                         @toggle="toggleItem(item)"
                         @update-text="(t: string) => updateItemText(item, t)"
                         @delete="deleteItem(item)"
                         @add-after="onAddAfter(item)"
+                        @indent="indentItem(item, checkedRows)"
+                        @outdent="outdentItem(item)"
                       />
                     </template>
                   </CardPartsItemList>
@@ -208,6 +216,7 @@ import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useDebounceFn } from "@vueuse/core";
 import { usePublicCard } from "~/composables/usePublicCard";
 import { isNoteOnlyCard } from "@/utils/cardLayout";
+import { itemRows } from "@/utils/itemTree";
 
 // Standalone, fully public viewer — no auth required. The `/p/<token>` route is a
 // capability URL; the page owns all 4xx handling (plugins/api.ts skips the global
@@ -245,6 +254,8 @@ const {
   toggleItem,
   updateItemText,
   addItem,
+  indentItem,
+  outdentItem,
   deleteItem,
   reorderItems,
   join,
@@ -260,8 +271,9 @@ async function submitUnlock() {
 
 // The card's own layout setting, same as the authed card reads it.
 const separated = computed(() => card.value?.checked_items_seperated !== false);
-// When the card does not separate checked items, one list holds them all.
-const allItems = computed(() => [...uncheckedItems.value, ...checkedItems.value]);
+// When the card does not separate checked items, one list holds them all, in place.
+const mainRows = computed(() => itemRows(items.value, separated.value ? false : null));
+const checkedRows = computed(() => itemRows(items.value, true));
 
 // The item area renders unless there is nothing to put in it: no items, no way
 // to add one, and notes that already fill the card. Without notes the "no items

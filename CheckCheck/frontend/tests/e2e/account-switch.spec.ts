@@ -32,7 +32,7 @@ const TEST_USER = { username: "testuser01", password: "testuserpw_secure1" };
 // The shared admin auth state persisted by auth.setup.ts — used to get an
 // authenticated admin request context without a login POST (the session-login
 // endpoint answers a 303 the API request context can't follow).
-const AUTH_STATE_FILE = resolve(__dirname, ".auth/state.json");
+const AUTH_STATE_FILE = resolve(import.meta.dirname, ".auth/state.json");
 // Manually-created contexts don't inherit the project `use.baseURL`.
 const BASE_URL = "http://localhost:8182";
 

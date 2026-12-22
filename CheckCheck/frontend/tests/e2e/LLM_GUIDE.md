@@ -292,7 +292,7 @@ The board opens `GET /api/sync` (EventSource) on mount.  Events:
 Open the second context using the saved auth file:
 ```ts
 import { resolve } from "path";
-const AUTH_FILE = resolve(__dirname, ".auth/state.json");
+const AUTH_FILE = resolve(import.meta.dirname, ".auth/state.json");
 
 test("sync test", async ({ page, context }) => {
   await page.goto("/");

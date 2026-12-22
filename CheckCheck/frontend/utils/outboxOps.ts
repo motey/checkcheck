@@ -26,6 +26,9 @@ const ITEMS_DELETE_CHECKED_PATH = "/api/checklist/{checklist_id}/items/delete-ch
 const ITEMS_SORT_BY_NAME_PATH = "/api/checklist/{checklist_id}/items/sort-by-name";
 const ITEMS_REMOVE_DUPLICATES_PATH = "/api/checklist/{checklist_id}/items/remove-duplicates";
 
+const ITEMS_SET_CHECKED_PATH = "/api/checklist/{checklist_id}/items/set-checked";
+const ITEMS_SET_POSITIONS_PATH = "/api/checklist/{checklist_id}/items/set-positions";
+
 const CHECKLIST_COLLECTION_PATH = "/api/checklist";
 const CHECKLIST_PATH = "/api/checklist/{checklist_id}";
 const CHECKLIST_POSITION_PATH = "/api/checklist/{checklist_id}/position";
@@ -102,6 +105,26 @@ export function fractionalIndexBetween(
   if (hasBefore) return new Decimal(before as number).plus(POSITION_END_GAP).toNumber();
   if (hasAfter) return new Decimal(after as number).minus(POSITION_END_GAP).toNumber();
   return 0;
+}
+
+/**
+ * `count` ascending fractional indices for a block of items (an item with its
+ * subitems) dropped into ONE slot: evenly spread between the two neighbours, or
+ * `POSITION_END_GAP` apart past a single neighbour. One item gets exactly
+ * `fractionalIndexBetween`.
+ */
+export function fractionalIndicesBetween(
+  before: number | null | undefined,
+  after: number | null | undefined,
+  count: number
+): number[] {
+  if (count === 1) return [fractionalIndexBetween(before, after)];
+  const hasBefore = typeof before === "number" && Number.isFinite(before);
+  const hasAfter = typeof after === "number" && Number.isFinite(after);
+  const gap = new Decimal(POSITION_END_GAP);
+  const step = hasBefore && hasAfter ? new Decimal(after).minus(before).div(count + 1) : gap;
+  const start = hasBefore ? new Decimal(before) : hasAfter ? new Decimal(after).minus(gap.times(count + 1)) : gap.neg();
+  return Array.from({ length: count }, (_, i) => start.plus(step.times(i + 1)).toNumber());
 }
 
 /** Body for a client-generated item create — carries the client `id` (protocol §8). */
@@ -228,8 +251,13 @@ export function itemPositionOp(
 // `entityId` is the CARD id (not an item id): the op targets the whole card, and
 // partitionResync's `existsAfterResync(entityId)` then holds while the card lives.
 
-/** One card-level bulk op: `POST {path}` for the card, no body. */
-function bulkItemsOp(checkListId: string, kind: OutboxOpKind, path: string): OutboxOpInput {
+/** One card-level bulk op: `POST {path}` for the card. */
+function bulkItemsOp(
+  checkListId: string,
+  kind: OutboxOpKind,
+  path: string,
+  body?: Record<string, unknown>
+): OutboxOpInput {
   return {
     entityType: "item",
     entityId: checkListId,
@@ -238,6 +266,7 @@ function bulkItemsOp(checkListId: string, kind: OutboxOpKind, path: string): Out
       method: "post",
       path,
       pathParams: { checklist_id: checkListId },
+      ...(body ? { body } : {}),
     },
   };
 }
@@ -282,6 +311,27 @@ export function itemsSortByNameOp(checkListId: string): OutboxOpInput {
  */
 export function itemsRemoveDuplicatesOp(checkListId: string): OutboxOpInput {
   return bulkItemsOp(checkListId, "bulk_remove_duplicates", ITEMS_REMOVE_DUPLICATES_PATH);
+}
+
+/**
+ * `POST /api/checklist/{id}/items/set-checked`: tick or untick an item together
+ * with its subitems (issue #48). The ids say what changed locally; the server also
+ * includes subitems the client had not loaded. Items gone by then are skipped.
+ */
+export function itemsSetCheckedOp(checkListId: string, itemIds: string[], checked: boolean): OutboxOpInput {
+  return bulkItemsOp(checkListId, "bulk_set_checked", ITEMS_SET_CHECKED_PATH, { item_ids: itemIds, checked });
+}
+
+/**
+ * `POST /api/checklist/{id}/items/set-positions`: several position writes as one
+ * op, e.g. an item dragged together with its subitems. Values are stored verbatim,
+ * omitted fields stay, items gone by then are skipped.
+ */
+export function itemsSetPositionsOp(
+  checkListId: string,
+  items: ReadonlyArray<{ id: string; index?: number; indentation?: number }>
+): OutboxOpInput {
+  return bulkItemsOp(checkListId, "bulk_set_positions", ITEMS_SET_POSITIONS_PATH, { items: [...items] });
 }
 
 // ── Checklist outbox-op builders (WI-9) ──────────────────────────────────────

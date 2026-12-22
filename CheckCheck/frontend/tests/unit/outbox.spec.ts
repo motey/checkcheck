@@ -27,6 +27,8 @@ import {
   itemPositionOp,
   itemStateOp,
   itemUpdateOp,
+  itemsSetCheckedOp,
+  itemsSetPositionsOp,
 } from "@/utils/outboxOps";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -327,6 +329,26 @@ describe("coalesce", () => {
     };
     const next = coalesce(queue, op(2, stateOp));
     expect(next).toHaveLength(2);
+  });
+
+  // A bulk op writes the same fields, so an edit made after it has to replay after it.
+  it("does not fold an edit into one queued before a bulk op of the same card", () => {
+    const untick = itemStateOp("cl1", "i1", { checked: false });
+    const tick = itemStateOp("cl1", "i1", { checked: true });
+    const queue = [op(1, tick), op(2, bulkUncheck("cl1"))];
+    const next = coalesce(queue, op(3, tick));
+    expect(next.map((o) => o.kind)).toEqual(["state", "bulk_uncheck", "state"]);
+    // Another card's bulk op is no obstacle, and edits after the bulk op do fold.
+    expect(coalesce([op(1, tick), op(2, bulkUncheck("cl2"))], op(3, untick))).toHaveLength(2);
+    expect(coalesce(next, op(4, untick))).toHaveLength(3);
+  });
+
+  it("keeps a queued indent when its item is deleted (it decides who the subitems belong to)", () => {
+    const queue = [
+      op(1, itemPositionOp("cl1", "i1", { indentation: 1 })),
+      op(2, itemUpdate("i1", { text: "b" })),
+    ];
+    expect(coalesce(queue, op(3, itemDelete("i1"))).map((o) => o.kind)).toEqual(["position", "delete"]);
   });
 
   it("cancels a queued create when a delete for the same item arrives", () => {
@@ -1163,5 +1185,29 @@ describe("opOwnWrites", () => {
       { kind: "checklist", id: "c", field: "labels", value: ANY_OWN_VALUE },
     ]);
     expect(opOwnWrites(itemDeleteOp("c", "i"))).toEqual([]);
+  });
+});
+
+describe("bulk item ops that name their items", () => {
+  const checkedOp = itemsSetCheckedOp("cl1", ["a", "b"], true);
+  const positionsOp = itemsSetPositionsOp("cl1", [{ id: "a", index: 2 }, { id: "b", indentation: 0 }]);
+
+  it("guard exactly the fields they write until they drain", () => {
+    const guard = outboxFieldGuard([op(1, checkedOp), op(2, positionsOp)]);
+    expect(guard.isEditing("item", "b", "state.checked")).toBe(true);
+    expect(guard.isEditing("item", "a", "position.index")).toBe(true);
+    expect(guard.isEditing("item", "a", "position.indentation")).toBe(false);
+    expect(guard.isEditing("item", "b", "position.indentation")).toBe(true);
+  });
+
+  it("report the values they send as own writes", () => {
+    expect(opOwnWrites(checkedOp)).toEqual([
+      { kind: "item", id: "a", field: "state.checked", value: true },
+      { kind: "item", id: "b", field: "state.checked", value: true },
+    ]);
+    expect(opOwnWrites(positionsOp)).toEqual([
+      { kind: "item", id: "a", field: "position.index", value: 2 },
+      { kind: "item", id: "b", field: "position.indentation", value: 0 },
+    ]);
   });
 });
