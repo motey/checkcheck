@@ -1,6 +1,7 @@
 # Issue #45: sections with headings inside a card
 
-Branch: `feat/issue-45-headings`. Status: approved 2026-12-22. Packages 1 to 3 done, 4 open.
+Branch: `feat/issue-45-headings`. Status: approved 2026-12-22. All packages done 2026-12-23,
+not pushed yet; reordering by touch still has to be checked on a real phone.
 Builds on [ISSUE_48_SUBITEMS.md](ISSUE_48_SUBITEMS.md).
 
 ## Rules

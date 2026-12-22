@@ -34,6 +34,8 @@ See more in the [screenshot gallery](docs/screenshots.md).
 ## Features
 
 - **Checklists.** Make lists and check things off.
+- **Headings**. Divide a list into sections that can be collapsed, moved and checked
+  off as a whole.
 - **Subitems**. Indent items below another one. Ticking or moving an item takes its
   subitems along.
 - **Drag and Drop**. Sort your cards and the items by drag and drop.

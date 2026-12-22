@@ -5,11 +5,32 @@ on [Keep a Changelog](https://keepachangelog.com/); dates are ISO-8601.
 
 ## [Unreleased]
 
-Items can have subitems. There are no database migrations and no configuration
-changes.
+Cards can be divided into sections with headings, and items can have subitems.
+There is one database migration, which runs by itself at the first start, and no
+configuration changes.
 
 ### Added
 
+- **Headings.** A card's list can have headings, for example "Bathroom" and
+  "Clothes" on a packing list. Everything below a heading, up to the next one, is
+  its section. (Migration `0021`.)
+  - "Add heading" is next to "Add new item". Typing `# ` at the start of an item,
+    or "Turn into heading" in its ⋮ menu, turns an item into a heading.
+    Backspace in an empty heading, or "Turn into item", turns it back.
+  - The arrow in front of a heading collapses its section and shows how many
+    items are open. This is part of the card, so everybody who has it sees it. It
+    needs permission to check items. Adding an item to a collapsed section
+    expands it.
+  - The + on a heading adds an item at the top of its section. Its ⋮ menu checks
+    or unchecks all items of the section, deletes the checked ones, removes only
+    the heading, or deletes it together with its items.
+  - Dragging a heading moves the whole section.
+  - With checked items separated, the checked ones are grouped by section. A
+    heading whose items are all checked is dimmed and says "All done".
+  - "Sort items by name" sorts within each section. "Copy list as text" writes
+    headings as `# Bathroom`, and "Add items from text" reads such lines as
+    headings.
+  - It works offline, on the board and for public links.
 - **Subitems.** An item can be indented one level to become a subitem of the
   item above it, for example "Toothbrush" and "Shampoo" below "Bathroom bag".
   Every item row in the open card has a new ⋮ menu with "Indent" and "Outdent".
@@ -25,9 +46,16 @@ changes.
 - **Two API endpoints for several items at once:**
   `POST /api/checklist/{id}/items/set-checked` (items together with their
   subitems) and `POST /api/checklist/{id}/items/set-positions`.
+- **API for headings.** Items have the new fields `kind` (`item` or `heading`) and
+  `collapsed`. `POST /api/checklist/{id}/items/set-kind` converts an item,
+  `POST /api/checklist/{id}/items/delete-section` deletes a heading with its
+  items, and `check-all`, `uncheck-all` and `delete-checked` accept a `section_id`
+  to act on one section only. The same calls exist for public links.
 
 ### Changed
 
+- API clients that list a card's items also get its headings. They have
+  `kind: "heading"`, are never checked and are not part of the item counts.
 - The API accepts only `0` (item) and `1` (subitem) as `indentation` of an item
   and rejects higher values.
 - On a public link, a card that does not separate checked items now shows them in
@@ -37,6 +65,10 @@ changes.
 
 - Offline, ticking an item, then using "Check all" or "Uncheck all", then ticking
   the same item again could lose the last change once the app was back online.
+- An item could not be dragged on the first try while a text field or a menu
+  button in the same card still had the focus.
+- Reading a card at the very moment somebody added an item through a public link
+  could fail with a server error.
 
 ## [1.1.2] - 2026-11-27
 
