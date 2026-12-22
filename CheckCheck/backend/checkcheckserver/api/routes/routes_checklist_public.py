@@ -546,9 +546,12 @@ async def create_public_checklist_item(
         **checklist_item_create.model_dump(exclude=["position", "state", "id"]),
     )
 
-    await checklist_item_crud.create(checklist_item)
-    await checklist_item_pos_crud.create(checklist_item_position)
-    await checklist_item_state_crud.create(checklist_item_state)
+    # One transaction, as in the authed twin: anybody reading the card in between
+    # would get an item without position or state, which no response can hold.
+    checklist_item_crud.stage_create(checklist_item)
+    checklist_item_pos_crud.stage_create(checklist_item_position)
+    checklist_item_state_crud.stage_create(checklist_item_state)
+    await checklist_item_crud.session.commit()
     await sync_crud.create(
         SyncNotification(
             cl_id=checklist_id, cli_id=new_checklist_item_id, upd_prop="item_created"
