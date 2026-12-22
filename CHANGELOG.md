@@ -5,6 +5,39 @@ on [Keep a Changelog](https://keepachangelog.com/); dates are ISO-8601.
 
 ## [Unreleased]
 
+Items can have subitems. There are no database migrations and no configuration
+changes.
+
+### Added
+
+- **Subitems.** An item can be indented one level to become a subitem of the
+  item above it, for example "Toothbrush" and "Shampoo" below "Bathroom bag".
+  Every item row in the open card has a new ⋮ menu with "Indent" and "Outdent".
+  - Enter in a subitem, or in an item that has some, adds another subitem.
+    Backspace in an empty subitem turns it back into a normal item.
+  - Ticking or dragging an item takes its subitems along. Ticking a subitem
+    changes only that one.
+  - With checked items separated, a subitem whose item is in the other list is
+    shown below a dimmed line with that item's text.
+  - Deleting an item keeps its subitems as normal items.
+  - "Sort items by name" keeps subitems with their item and sorts them within it.
+  - It works offline, on the board and for public links.
+- **Two API endpoints for several items at once:**
+  `POST /api/checklist/{id}/items/set-checked` (items together with their
+  subitems) and `POST /api/checklist/{id}/items/set-positions`.
+
+### Changed
+
+- The API accepts only `0` (item) and `1` (subitem) as `indentation` of an item
+  and rejects higher values.
+- On a public link, a card that does not separate checked items now shows them in
+  their place in the list, as in the app. They used to be moved to the end.
+
+### Fixed
+
+- Offline, ticking an item, then using "Check all" or "Uncheck all", then ticking
+  the same item again could lose the last change once the app was back online.
+
 ## [1.1.2] - 2026-11-27
 
 The installed app on a phone no longer drops the login. There are no database

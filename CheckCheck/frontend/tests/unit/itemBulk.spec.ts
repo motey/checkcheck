@@ -48,6 +48,23 @@ describe("compareItemTextForSort", () => {
 });
 
 describe("sortItemsByName", () => {
+  it("keeps subitems with their item and makes the old first item's level explicit", () => {
+    const row = (text: string, index: number, indentation: number) => ({
+      id: text,
+      text,
+      position: { index, indentation },
+      state: { checked: false },
+    });
+    // Same vector as backend/tests/tests_subitems.py.
+    const items = [
+      row("Zoo", 1, 1), row("z2", 2, 1), row("z1", 3, 1),
+      row("Bag", 4, 0), row("soap", 5, 1), row("comb", 6, 1), row("Apple", 7, 0),
+    ];
+    expect(sortItemsByName(items).map(({ item, level }) => "-".repeat(level) + item.text)).toEqual([
+      "Apple", "Bag", "-comb", "-soap", "Zoo", "-z1", "-z2",
+    ]);
+  });
+
   it("sorts checked and unchecked together and keeps ties in position order", () => {
     const items = [
       it_("milk", 1),
@@ -55,7 +72,7 @@ describe("sortItemsByName", () => {
       it_("Milk", 3),
       it_("apple", 0.5, true),
     ];
-    const sorted = sortItemsByName(items).map((i) => `${i.text}@${i.position.index}`);
+    const sorted = sortItemsByName(items).map(({ item: i }) => `${i.text}@${i.position.index}`);
     // "Milk" vs "milk": same key, raw-text tiebreak puts "Milk" first (code point).
     expect(sorted).toEqual(["apple@0.5", "bread@2", "Milk@3", "milk@1"]);
   });

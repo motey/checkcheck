@@ -1,14 +1,15 @@
 <template>
   <CardPartsItemList
     ref="itemList"
-    :items="checklistItems"
+    :rows="rows"
     :show-add-row="filterCheckedItems != true"
     @reorder="onReorder"
   >
-    <template #item="{ item, registerRef }">
+    <template #item="{ item, level, canIndent, registerRef }">
       <CheckListItem class="px-0 py-0 sm:px-0 sm:py-0 md:px-0 md:py-0 lg:px-0 lg:py-0 text-[13px] sm:text-sm"
         :ref="registerRef"
         :parentCheckList="parentCheckList" :checkListItem="item" :parentEditMode="true"
+        :level="level" :canIndent="canIndent" @indent-item="indentItem" @outdent-item="outdentItem"
         @add-item-after="addItemAfter" @delete-item="deleteItem" @accept-suggestion="acceptSuggestion"></CheckListItem>
     </template>
     <template #add>
@@ -25,6 +26,7 @@
 // create/delete/uncheck-suggestion choreography and the reorder write stay here.
 import { ref } from 'vue';
 import { useCheckListsItemStore } from "@/stores/checklist_item";
+import { itemRows, planAddAfter, planIndent, planOutdent, planTakeSlot } from "@/utils/itemTree";
 import type { PropType } from "vue";
 
 const checkListsItemStore = useCheckListsItemStore();
@@ -37,32 +39,30 @@ const props = defineProps({
 
 // computed(), so the list always reflects the store. CardPartsItemList makes its
 // own drag copy of this and holds it steady while a drag is in progress.
-const checklistItems = computed(() =>
-  checkListsItemStore.getCheckListItems(
-    props.parentCheckList.id,
-    props.filterCheckedItems,
-    props.showMaxItems
-  )
-);
+const allItems = () => checkListsItemStore.getCheckListItems(props.parentCheckList.id);
+const rows = computed(() => itemRows(allItems(), props.filterCheckedItems, props.showMaxItems));
 
 // The shared list tracks the row components; ask it to move focus by item id.
 const itemList = ref<{ focusItem: (id: string) => void } | null>(null);
 
-// Enter on an item textarea: insert a new item right after it and focus it.
+// Enter on an item textarea: insert a new item right below it and focus it.
 async function addItemAfter(afterItemId: string) {
-  const list = checkListsItemStore.getCheckListItems(props.parentCheckList.id);
-  const idx = list.findIndex((i) => i.id === afterItemId);
-  if (idx === -1) return;
-  const current = list[idx]!;
-  const next = list[idx + 1];
-  const newIndex = next
-    ? (current.position.index + next.position.index) / 2
-    : current.position.index + 1;
+  const position = planAddAfter(allItems(), afterItemId);
+  if (!position) return;
   const created = await checkListsItemStore.create(props.parentCheckList.id, {
-    position: { index: newIndex },
+    position,
   } as CheckListItemCreateType);
   await nextTick();
   itemList.value?.focusItem(created.id);
+}
+
+function indentItem(itemId: string) {
+  const shownIds = rows.value.map((row) => row.item.id);
+  void checkListsItemStore.applyPositions(props.parentCheckList.id, planIndent(allItems(), shownIds, itemId));
+}
+
+function outdentItem(itemId: string) {
+  void checkListsItemStore.applyPositions(props.parentCheckList.id, planOutdent(allItems(), itemId));
 }
 
 // "Add new item" button: append an item to the end and focus its textarea.
@@ -84,15 +84,11 @@ async function addItemAtEnd() {
 // deleting that item leaves it exactly where the user was typing.
 async function acceptSuggestion(payload: { currentItemId: string; matchedItemId: string }) {
   const { currentItemId, matchedItemId } = payload;
-  const list = checkListsItemStore.getCheckListItems(props.parentCheckList.id);
-  const current = list.find((i) => i.id === currentItemId);
-  const matched = list.find((i) => i.id === matchedItemId);
-  await checkListsItemStore.updateState(props.parentCheckList.id, matchedItemId, {
-    checked: false,
-  } as CheckListItemStateUpdateType);
-  if (current && matched && current.id !== matched.id) {
-    await checkListsItemStore.moveCheckListItemAboveOtherItem(props.parentCheckList.id, matched, current);
-  }
+  await checkListsItemStore.setChecked(props.parentCheckList.id, matchedItemId, false);
+  await checkListsItemStore.applyPositions(
+    props.parentCheckList.id,
+    planTakeSlot(allItems(), matchedItemId, currentItemId)
+  );
   await deleteItem(currentItemId, false);
   await nextTick();
   itemList.value?.focusItem(matchedItemId);
@@ -101,8 +97,8 @@ async function acceptSuggestion(payload: { currentItemId: string; matchedItemId:
 // Delete an item. When triggered by backspace-on-empty, move focus to the end
 // of the previous visible item so keyboard editing flows uninterrupted.
 async function deleteItem(itemId: string, focusPrev: boolean) {
-  const idx = checklistItems.value.findIndex((i) => i.id === itemId);
-  const prev = idx > 0 ? checklistItems.value[idx - 1] : undefined;
+  const idx = rows.value.findIndex((row) => row.item.id === itemId);
+  const prev = idx > 0 ? rows.value[idx - 1]!.item : undefined;
   await checkListsItemStore.delete(props.parentCheckList.id, itemId);
   if (focusPrev && prev) {
     await nextTick();

@@ -49,6 +49,8 @@ export type OutboxOpKind =
   | "bulk_delete_checked"
   | "bulk_sort_by_name"
   | "bulk_remove_duplicates"
+  | "bulk_set_checked"
+  | "bulk_set_positions"
   | "duplicate"
   | "move_checked";
 
@@ -198,6 +200,21 @@ function isChecklistChild(op: OutboxOp, checklistId: string): boolean {
   return false;
 }
 
+/** Whether `op` is a card-level bulk item op (its entity is the card, not one item). */
+function isBulkItemsOp(op: OutboxOp): boolean {
+  return op.kind.startsWith("bulk_");
+}
+
+/**
+ * Whether a queued edit must survive the delete of its item. An item's indentation
+ * decides which item the ones below it belong to, and deleting an item turns its
+ * subitems into normal items on the server. Dropping a queued "indent" would make
+ * the server see those subitems on the deleted item although they had moved on.
+ */
+function outlivesDelete(op: OutboxOp): boolean {
+  return op.entityType === "item" && op.kind === "position" && "indentation" in (op.request.body ?? {});
+}
+
 const COALESCABLE: ReadonlySet<OutboxOpKind> = new Set(["update", "state", "position"]);
 
 /**
@@ -235,7 +252,8 @@ export function coalesce(
     // No pending create → the delete supersedes any queued edits for this entity.
     // Ops that create the entity stay (a queued move must still run first).
     const kept = queue.filter(
-      (op) => op.entityId !== incoming.entityId || createsEntity(op) || lockedSeqs.has(op.seq)
+      (op) =>
+        op.entityId !== incoming.entityId || createsEntity(op) || outlivesDelete(op) || lockedSeqs.has(op.seq)
     );
     return [...kept, incoming];
   }
@@ -243,7 +261,15 @@ export function coalesce(
   // Rule 1 — collapse consecutive update-like edits to the same entity.
   if (COALESCABLE.has(incoming.kind)) {
     const key = coalesceKey(incoming);
-    const idx = queue.findIndex((op) => coalesceKey(op) === key && !lockedSeqs.has(op.seq));
+    // A bulk item op writes the same fields, so an edit made after it must not be
+    // folded into one queued before it: the bulk op would then replay last and win.
+    const cardId = incoming.entityType === "item" ? incoming.request.pathParams?.checklist_id : undefined;
+    const lastBulk = queue.findLastIndex(
+      (op) => cardId !== undefined && isBulkItemsOp(op) && op.request.pathParams?.checklist_id === cardId
+    );
+    const idx = queue.findIndex(
+      (op, i) => i > lastBulk && coalesceKey(op) === key && !lockedSeqs.has(op.seq)
+    );
     if (idx !== -1) {
       const existing = queue[idx]!;
       const merged: OutboxOp = {
@@ -344,6 +370,27 @@ function checklistOpFields(op: OutboxOp): EditGuardField[] {
   }
 }
 
+/** What a bulk op writes per item, for the kinds that name their items. */
+function bulkItemWrites(op: Pick<OutboxOp, "kind" | "request">): OwnWrite[] {
+  const body = op.request.body ?? {};
+  if (op.kind === "bulk_set_checked") {
+    return (body.item_ids as string[]).map((id) => ({
+      kind: "item",
+      id,
+      field: "state.checked",
+      value: body.checked,
+    }));
+  }
+  if (op.kind === "bulk_set_positions") {
+    return (body.items as Array<{ id: string; index?: number; indentation?: number }>).flatMap((it) =>
+      (["index", "indentation"] as const)
+        .filter((key) => it[key] !== undefined)
+        .map((key): OwnWrite => ({ kind: "item", id: it.id, field: `position.${key}`, value: it[key] }))
+    );
+  }
+  return [];
+}
+
 /**
  * Build an `EditGuard` from the current queue: it protects every field a queued
  * op will overwrite and reports queued-delete rows as removed. Composed with the
@@ -371,6 +418,7 @@ export function outboxFieldGuard(queue: readonly OutboxOp[]): EditGuard {
     if (op.entityType === "item") {
       if (op.kind === "delete") removedItems.add(op.entityId);
       else addFields(itemFields, op.entityId, itemOpFields(op));
+      for (const w of bulkItemWrites(op)) addFields(itemFields, w.id, [w.field]);
     } else if (op.entityType === "checklist") {
       if (op.kind === "delete") removedChecklists.add(op.entityId);
       else addFields(checklistFields, op.entityId, checklistOpFields(op));
@@ -425,6 +473,7 @@ export function opOwnWrites(op: OutboxOpInput): OwnWrite[] {
     return checklistId ? [{ kind: "checklist", id: checklistId, field: "labels", value: ANY_OWN_VALUE }] : [];
   }
   if (op.kind === "delete") return [];
+  if (op.kind === "bulk_set_checked" || op.kind === "bulk_set_positions") return bulkItemWrites(op);
   const prefix = op.kind === "state" ? "state." : op.kind === "position" ? "position." : "";
   const writes: OwnWrite[] = [];
   const visit = (obj: Record<string, unknown>, path: string): void => {

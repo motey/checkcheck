@@ -11,11 +11,12 @@
 // shared verbatim with backend/tests/tests_item_text.py).
 
 import { normalizeItemText } from "@/utils/normalizeItemText";
+import { buildItemTree, type ItemLevel } from "@/utils/itemTree";
 
 interface SortableItem {
   id: string;
   text?: string | null;
-  position: { index: number };
+  position: { index: number; indentation?: number | null };
 }
 
 interface StatefulItem extends SortableItem {
@@ -81,11 +82,22 @@ function inPositionOrder<T extends SortableItem>(items: readonly T[]): T[] {
 }
 
 /**
- * The items in "sort by name" order. Ties keep their current `(index, id)` order
- * (Array#sort is stable). The server writes `rank + 1` as the new index of each.
+ * The items in "sort by name" order: subitems stay with their item and are sorted
+ * within it. Ties keep their current `(index, id)` order (Array#sort is stable).
+ * The server writes `rank + 1` as the new index of each, and its level (the first
+ * item always counts as level 0, but may not be the first any more).
  */
-export function sortItemsByName<T extends SortableItem>(items: readonly T[]): T[] {
-  return inPositionOrder(items).sort((a, b) => compareItemTextForSort(a.text, b.text));
+export function sortItemsByName<T extends StatefulItem>(items: readonly T[]): { item: T; level: ItemLevel }[] {
+  const groups: { item: T; level: ItemLevel }[][] = [];
+  for (const { item, level } of buildItemTree(items)) {
+    if (level === 0) groups.push([{ item, level }]);
+    else groups.at(-1)!.push({ item, level });
+  }
+  type Entry = { item: T };
+  const byName = (a: Entry, b: Entry) => compareItemTextForSort(a.item.text, b.item.text);
+  return groups
+    .sort((a, b) => byName(a[0]!, b[0]!))
+    .flatMap(([head, ...subitems]) => [head!, ...subitems.sort(byName)]);
 }
 
 /**

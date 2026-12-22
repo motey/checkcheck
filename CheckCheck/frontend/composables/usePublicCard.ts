@@ -1,6 +1,14 @@
 import { useDebounceFn } from "@vueuse/core";
-import { findNewPlacementForItem } from "~/utils/helpers";
-import { fractionalIndexBetween } from "@/utils/outboxOps";
+import {
+  itemGroup,
+  planAddAfter,
+  planDrop,
+  planIndent,
+  planOrphans,
+  planOutdent,
+  type ItemRow,
+  type PositionWrite,
+} from "@/utils/itemTree";
 
 // Anonymous public-card data source for the `/p/<token>` viewer (Frontend F4).
 //
@@ -239,6 +247,22 @@ export function usePublicCard(token: string) {
   async function toggleItem(item: CheckListItemType): Promise<void> {
     if (!canCheck.value) return;
     const next = !item.state.checked;
+    // Ticking an item takes its subitems along.
+    const ids = itemGroup(items.value, item.id).map((i) => i.id);
+    if (ids.length > 1) {
+      try {
+        await $checkapi("/api/public/checklist/{token}/items/set-checked", {
+          method: "post",
+          path: { token },
+          query: withGrant(),
+          body: { item_ids: ids, checked: next },
+        });
+        for (const i of items.value) if (ids.includes(i.id)) i.state = { ...i.state, checked: next };
+      } catch (err) {
+        console.error("public toggleItem failed", err);
+      }
+      return;
+    }
     try {
       const resState = await $checkapi(
         "/api/public/checklist/{token}/item/{checklist_item_id}/state",
@@ -274,7 +298,7 @@ export function usePublicCard(token: string) {
 
   /**
    * Append an item, or (when `afterItem` is given, i.e. Enter was pressed on a row)
-   * insert one right below it. Returns the created item so the caller can move focus
+   * insert one right below it, as a subitem where the authed editor does. Returns the created item so the caller can move focus
    * into it, mirroring the authed editor's add-below flow.
    */
   async function addItem(
@@ -283,17 +307,8 @@ export function usePublicCard(token: string) {
     if (!canEdit.value) return null;
     let body: CheckListItemCreateType = {} as CheckListItemCreateType;
     if (afterItem) {
-      const sorted = items.value.slice().sort(compareByPositionThenId);
-      const idx = sorted.findIndex((i) => i.id === afterItem.id);
-      const next = idx !== -1 ? sorted[idx + 1] : undefined;
-      body = {
-        position: {
-          index: fractionalIndexBetween(
-            afterItem.position.index,
-            next?.position.index ?? null
-          ),
-        },
-      } as CheckListItemCreateType;
+      const position = planAddAfter(items.value, afterItem.id);
+      if (position) body = { position } as CheckListItemCreateType;
     }
     try {
       const res = await $checkapi("/api/public/checklist/{token}/item", {
@@ -312,54 +327,57 @@ export function usePublicCard(token: string) {
   }
 
   /**
-   * Persist a drag-reorder. The wire format is a plain index PATCH carrying a
-   * fractional index the client computed itself, so this surface needs no
-   * anonymous twins of the `move/above` / `move/under` routes.
+   * Persist position writes planned by utils/itemTree.ts, the same plans the authed
+   * card uses: one as a plain PATCH, several (an item with its subitems) as one bulk
+   * call. The client computes the fractional indices itself, so this surface needs
+   * no anonymous twins of the `move/above` / `move/under` routes.
    *
-   * The math is the authed local-first path's, reused rather than restated
-   * (`findNewPlacementForItem` picks the neighbour the dropped item landed next to,
-   * `fractionalIndexBetween` returns the midpoint of the two rows bracketing that
-   * slot, or one POSITION_END_GAP past a single neighbour). There is one
-   * implementation of it, and it already matches what the server's midpoint math
-   * would have produced.
+   * The one optimistic write here: the dropped row must not jump back to its old
+   * place until the server has answered.
    */
-  async function reorderItems(
-    newOrder: CheckListItemType[],
-    movedItem: CheckListItemType
-  ): Promise<void> {
-    if (!canEdit.value) return;
-    const placement = findNewPlacementForItem(movedItem, newOrder);
-    if (!placement.placement || !placement.target_neighbor_item) return;
-    const other = placement.target_neighbor_item as CheckListItemType;
-    // Neighbours are read out of the *current* (pre-drop) order, exactly as the
-    // authed `_localMoveItem` does.
-    const sorted = items.value.slice().sort(compareByPositionThenId);
-    const otherIdx = sorted.findIndex((i) => i.id === other.id);
-    const otherIndex = other.position.index;
-    const newIndex =
-      placement.placement === "below"
-        ? // Land between the neighbour and its next-higher row (or past the end).
-          fractionalIndexBetween(otherIndex, sorted[otherIdx + 1]?.position.index ?? null)
-        : // Land between the neighbour's next-lower row and it (or before the start).
-          fractionalIndexBetween(sorted[otherIdx - 1]?.position.index ?? null, otherIndex);
+  async function applyPositions(writes: PositionWrite[]): Promise<void> {
+    if (!canEdit.value || !writes.length) return;
+    for (const { id, ...pos } of writes) {
+      const item = items.value.find((i) => i.id === id);
+      if (item) item.position = { ...item.position, ...pos };
+    }
+    items.value.sort(compareByPositionThenId);
     try {
-      const resPos = await $checkapi(
-        "/api/public/checklist/{token}/item/{checklist_item_id}/position",
-        {
-          method: "patch",
-          path: { token, checklist_item_id: movedItem.id },
+      if (writes.length > 1) {
+        await $checkapi("/api/public/checklist/{token}/items/set-positions", {
+          method: "post",
+          path: { token },
           query: withGrant(),
-          body: { index: newIndex },
-        }
-      );
-      const idx = items.value.findIndex((i) => i.id === movedItem.id);
-      if (idx !== -1) items.value[idx]!.position = resPos;
-      items.value.sort(compareByPositionThenId);
+          body: { items: writes },
+        });
+        return;
+      }
+      const { id, ...body } = writes[0]!;
+      await $checkapi("/api/public/checklist/{token}/item/{checklist_item_id}/position", {
+        method: "patch",
+        path: { token, checklist_item_id: id },
+        query: withGrant(),
+        body,
+      });
     } catch (err) {
-      console.error("public reorderItems failed", err);
+      console.error("public applyPositions failed", err);
       // The server rejected the move; pull the authoritative order back.
       fetchItems().catch(() => {});
     }
+  }
+
+  /** Persist a drag; `newOrder` is what the list shows after the drop. */
+  function reorderItems(newOrder: CheckListItemType[], movedItem: CheckListItemType): Promise<void> {
+    return applyPositions(planDrop(items.value, newOrder.map((i) => i.id), movedItem.id));
+  }
+
+  /** `rows` is the list the item is shown in: it attaches to the row above it there. */
+  function indentItem(item: CheckListItemType, rows: ItemRow<CheckListItemType>[]): Promise<void> {
+    return applyPositions(planIndent(items.value, rows.map((r) => r.item.id), item.id));
+  }
+
+  function outdentItem(item: CheckListItemType): Promise<void> {
+    return applyPositions(planOutdent(items.value, item.id));
   }
 
   async function deleteItem(item: CheckListItemType): Promise<void> {
@@ -370,8 +388,10 @@ export function usePublicCard(token: string) {
         path: { token, checklist_item_id: item.id },
         query: withGrant(),
       });
-      const idx = items.value.findIndex((i) => i.id === item.id);
-      if (idx !== -1) items.value.splice(idx, 1);
+      // The server turned the subitems of the deleted item into normal items.
+      const orphans = new Set(planOrphans(items.value, new Set([item.id])).map((w) => w.id));
+      for (const i of items.value) if (orphans.has(i.id)) i.position = { ...i.position, indentation: 0 };
+      items.value = items.value.filter((i) => i.id !== item.id);
     } catch (err) {
       console.error("public deleteItem failed", err);
     }
@@ -480,6 +500,8 @@ export function usePublicCard(token: string) {
     addItem,
     deleteItem,
     reorderItems,
+    indentItem,
+    outdentItem,
     join,
     disconnectSync,
   };

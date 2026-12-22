@@ -123,7 +123,7 @@ test.describe("note-only cards (phone)", () => {
     await expect(bell).toHaveAttribute("aria-label", "Reminders, none set");
     await expect(bell.getByTestId("card-reminders-bell-count")).toHaveCount(0);
 
-    await dialog.locator('button:has([class*="ellipsis-vertical"])').first().tap();
+    await dialog.locator("[data-testid=card-options-menu]").tap();
     await page.getByRole("menuitem", { name: "Set a reminder" }).tap();
     await expect(dialog.getByTestId("card-reminder-form")).toBeVisible({ timeout: 5_000 });
     await expect(dialog.getByTestId("card-reminders-bell")).toHaveCount(0);

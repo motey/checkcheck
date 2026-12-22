@@ -191,6 +191,12 @@ describe("planCardCopy: move checked", () => {
     expect([...plan.movedSourceItemIds].sort()).toEqual(["a", "c"]);
     expect(plan.counts).toEqual({ total: 2, checked: 2, unchecked: 0 });
   });
+
+  it("keeps ticked groups and turns a subitem whose item stays behind into an item", () => {
+    const items = [item("A", 1, true), item("a", 2, true, 1), item("B", 3, false), item("b", 4, true, 1)];
+    const plan = planCardCopy("move_checked", { ...source(), items }, opts());
+    expect(plan.items.map((i) => i.position.indentation)).toEqual([0, 1, 0]);
+  });
 });
 
 // ── op builders ──────────────────────────────────────────────────────────────

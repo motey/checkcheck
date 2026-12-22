@@ -2,7 +2,7 @@
   <div class="scroll-mb-16">
   <!-- scroll-mb-16: a focused row (plus its suggestion list) keeps some air
        above the on-screen keyboard when it is scrolled into view. -->
-  <div class="checklist-item-row flex items-start gap-1.5 py-0.5" data-testid="item-row" @mouseover="hover = true" @mouseleave="hover = false">
+  <div class="checklist-item-row group/row flex items-start gap-1.5 py-0.5" :class="{ 'pl-6': level === 1 }" data-testid="item-row" :data-level="level" @mouseover="hover = true" @mouseleave="hover = false">
     <span
       v-if="showHandle"
       :class="{ nonActive: !hover }"
@@ -62,6 +62,18 @@
       @keydown.enter="onEnter"
       @keydown.delete="onBackspace"
     />
+    <UDropdownMenu v-if="editMode && canEdit" :items="menuItems" :content="{ align: 'end' }">
+      <button
+        type="button"
+        data-testid="item-menu"
+        class="item-menu flex-none self-center flex items-center rounded-sm opacity-0 group-hover/row:opacity-60 hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 transition-opacity cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        title="Item options"
+        aria-label="Item options"
+        @click.stop
+      >
+        <UIcon name="i-lucide-ellipsis-vertical" class="w-5 h-5" />
+      </button>
+    </UDropdownMenu>
     <button
       v-if="editMode && canEdit"
       type="button"
@@ -96,11 +108,15 @@ import { ref } from "vue";
 import { useMediaQuery } from "@vueuse/core";
 import type { PropType } from "vue";
 import { renderMarkdownInline } from "@/utils/markdown";
+import type { ItemLevel } from "@/utils/itemTree";
 
 const props = defineProps({
   item: { type: Object as PropType<CheckListItemType>, required: true },
   canCheck: { type: Boolean, default: false },
   canEdit: { type: Boolean, default: false },
+  // 1 = subitem, shown indented. See utils/itemTree.ts.
+  level: { type: Number as PropType<ItemLevel>, default: 0 },
+  canIndent: { type: Boolean, default: false },
   // The open card (editable rows, drag handles, delete buttons) vs. a board
   // preview (rendered text only, clamped).
   editMode: { type: Boolean, default: false },
@@ -117,6 +133,8 @@ const emit = defineEmits<{
   "update:text": [string];
   delete: [focusPrev: boolean];
   "add-after": [];
+  indent: [];
+  outdent: [];
   focus: [];
   blur: [];
 }>();
@@ -195,14 +213,27 @@ function onEnter(e: KeyboardEvent) {
   emit("add-after");
 }
 
-// Backspace on an already-empty item deletes it (Keep-style) and moves focus
+const menuItems = computed(() => [
+  props.level === 1
+    ? { label: "Outdent", icon: "i-lucide-indent-decrease", onSelect: () => emit("outdent") }
+    : {
+        label: "Indent",
+        icon: "i-lucide-indent-increase",
+        disabled: !props.canIndent,
+        onSelect: () => emit("indent"),
+      },
+]);
+
+// Backspace on an already-empty subitem first turns it into a normal item; on an
+// already-empty normal item it deletes it (Keep-style) and moves focus
 // up to the previous item. Fires on keydown before the value changes, so an
 // item with text just loses its last char; the *next* backspace removes it.
 function onBackspace(e: KeyboardEvent) {
   if (!props.canEdit || e.isComposing) return;
   if (localText.value.length > 0) return;
   e.preventDefault();
-  emit("delete", true);
+  if (props.level === 1) emit("outdent");
+  else emit("delete", true);
 }
 
 // The × button deletes without hijacking focus (mouse users stay where they are).
@@ -244,6 +275,9 @@ watch(localText, (t) => emit("update:text", t));
    checkbox/text row a thumb-friendly hit area (>=40px). */
 @media (hover: none) {
   .nonActive {
+    opacity: 1;
+  }
+  .item-menu {
     opacity: 1;
   }
   .checklist-item-row {

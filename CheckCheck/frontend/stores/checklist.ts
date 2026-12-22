@@ -658,8 +658,7 @@ export const useCheckListsStore = defineStore("checkList", {
       if (mode === "move_checked") {
         // The checked items leave the source: the same local effect as "Delete
         // checked items" (unchecked count unchanged, checked count to zero).
-        const list = itemStore.checkListsItems[sourceId] ?? [];
-        itemStore.checkListsItems[sourceId] = list.filter((it) => !plan.movedSourceItemIds.has(it.id));
+        itemStore._removeLocally(sourceId, plan.movedSourceItemIds);
         const total = itemStore.total_backend_count_per_checklist[sourceId] ?? 0;
         const checked = itemStore.total_backend_count_checked_per_checklist[sourceId] ?? 0;
         itemStore.total_backend_count_per_checklist[sourceId] = Math.max(0, total - checked);

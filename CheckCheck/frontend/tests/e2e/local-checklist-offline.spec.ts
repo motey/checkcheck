@@ -334,7 +334,7 @@ test.describe("local-first checklist offline", () => {
 
     // ── 2. Go offline and flip "Separate checked items" via the options menu. ──
     await page.route("**/api/**", (route) => route.abort());
-    await dialog.locator('button:has([class*="ellipsis-vertical"])').click();
+    await dialog.locator("[data-testid=card-options-menu]").click();
     const toggle = page.getByRole("menuitemcheckbox", { name: "Separate checked items" });
     await expect(toggle).toBeVisible({ timeout: 5_000 });
     await toggle.click();

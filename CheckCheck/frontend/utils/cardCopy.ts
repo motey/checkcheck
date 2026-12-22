@@ -23,6 +23,7 @@
 
 import { Decimal } from "decimal.js";
 import { fractionalIndexBetween } from "@/utils/outboxOps";
+import { buildItemTree } from "@/utils/itemTree";
 
 export type CardCopyMode = "duplicate" | "move_checked";
 
@@ -85,11 +86,16 @@ export interface CardCopyPlan {
  * the stores and enqueues the op.
  *
  * Duplicate: every loaded item, unchecked. Move: only the checked loaded items,
- * still checked (they leave the source).
+ * still checked (they leave the source). A checked subitem whose item stays behind
+ * becomes a normal item.
  */
 export function planCardCopy(mode: CardCopyMode, source: CardCopySource, opts: CardCopyOptions): CardCopyPlan {
   const moving = mode === "move_checked";
   const picked = moving ? source.items.filter((it) => it.state.checked) : [...source.items];
+  const pickedIds = new Set(picked.map((it) => it.id));
+  const parentIds = new Map(buildItemTree(source.items).map((n) => [n.item.id, n.parent?.id]));
+  const indentationOf = (src: CheckListItemType) =>
+    moving ? (pickedIds.has(parentIds.get(src.id) ?? "") ? 1 : 0) : src.position.indentation;
   const itemIds: Record<string, string> = {};
   const items: CheckListItemType[] = picked.map((src) => {
     const id = opts.newItemId();
@@ -101,7 +107,7 @@ export function planCardCopy(mode: CardCopyMode, source: CardCopySource, opts: C
       updated_at: opts.now,
       position: {
         index: src.position.index,
-        indentation: src.position.indentation,
+        indentation: indentationOf(src),
         updated_at: opts.now,
       },
       state: { checked: moving, updated_at: opts.now },
@@ -144,7 +150,7 @@ export function planCardCopy(mode: CardCopyMode, source: CardCopySource, opts: C
     itemIds,
     fullyLoaded: source.fullyLoaded,
     counts,
-    movedSourceItemIds: new Set(moving ? picked.map((it) => it.id) : []),
+    movedSourceItemIds: moving ? pickedIds : new Set(),
   };
 }
 

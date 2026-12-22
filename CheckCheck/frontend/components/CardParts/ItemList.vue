@@ -1,12 +1,17 @@
 <template>
   <ul ref="ItemsView" class="px-0 py-0 sm:px-0 sm:py-0 md:px-0 md:py-0 lg:px-0 lg:py-0">
-    <li v-for="item in draggableItems" :key="item.id"
+    <!-- v-show, not a class: FormKit puts its own classes on the <li>, and a class
+         binding would wipe them. -->
+    <li v-for="item in draggableItems" :key="item.id" v-show="!hiddenWhileDragging.has(item.id)"
+      :aria-level="levelOf(item.id) + 1"
       class="px-0 py-0 sm:px-0 sm:py-0 md:px-0 md:py-0 lg:px-0 lg:py-0">
       <!-- The row itself is the surface's business: the authed card wraps
            CardPartsItemRow in its store-coupled CheckListItem, the public viewer
            in its own anonymous adapter. Both get the same <li>, the same drag
            wiring and the same ref registration. -->
-      <slot name="item" :item="item" :register-ref="(el: any) => registerItemRef(item.id, el)" />
+      <CardPartsSubitemContext v-if="rowsById.get(item.id)?.contextParent" class="pl-7" :parent="rowsById.get(item.id)!.contextParent!" />
+      <slot name="item" :item="item" :level="levelOf(item.id)" :can-indent="rowsById.get(item.id)?.canIndent ?? false"
+        :register-ref="(el: any) => registerItemRef(item.id, el)" />
     </li>
     <li v-if="showAddRow" class="no-drag px-0 py-0 sm:px-0 sm:py-0 md:px-0 md:py-0 lg:px-0 lg:py-0">
       <slot name="add" />
@@ -22,11 +27,13 @@
 // with the dropped order for the surface to persist however it persists things.
 import { useDragAndDrop } from "@formkit/drag-and-drop/vue";
 import { animations } from "@formkit/drag-and-drop";
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import type { PropType } from "vue";
+import type { ItemRow } from "@/utils/itemTree";
 
 const props = defineProps({
-  items: { type: Array as PropType<CheckListItemType[]>, required: true },
+  // What to show, from itemRows() in utils/itemTree.ts.
+  rows: { type: Array as PropType<ItemRow<CheckListItemType>[]>, required: true },
   // Reordering is an edit. Passed in rather than derived, because "can edit" is
   // resolved differently on each surface (card my_permission vs. link level).
   enableDrag: { type: Boolean, default: true },
@@ -45,8 +52,20 @@ const checklistItems = ref<CheckListItemType[]>([]);
 
 let dragInProgress = false;
 
+// Bumped after every drop, so the list falls back to its source even when the drop
+// changed nothing there (an item dropped inside a group it then lands behind).
+const dropCount = ref(0);
+
+const rowsById = computed(() => new Map(props.rows.map((row) => [row.item.id, row])));
+const levelOf = (id: string) => rowsById.value.get(id)?.level ?? 0;
+
+// Subitems of the item being dragged: they come along, so they are folded away
+// until the drop instead of staying behind as if they did not.
+const hiddenWhileDragging = ref<ReadonlySet<string>>(new Set());
+
 watchEffect(() => {
-  const sourceItems = props.items;
+  void dropCount.value;
+  const sourceItems = props.rows.map((row) => row.item);
   // Never reset the drag list while a drag is in progress: mid-drag source
   // updates (from SSE or from a previous drag's async completing) would call
   // splice() and reset FormKit DnD's internal state, causing event.values in
@@ -69,6 +88,18 @@ function focusItem(id: string) {
 }
 defineExpose({ focusItem });
 
+/** The shown subitems of an item: the level 1 rows right below it. */
+function subitemIdsOf(id: string): Set<string> {
+  const at = props.rows.findIndex((row) => row.item.id === id);
+  const ids = new Set<string>();
+  if (at === -1 || props.rows[at]!.level === 1) return ids;
+  for (const row of props.rows.slice(at + 1)) {
+    if (row.level === 0 || row.contextParent) break;
+    ids.add(row.item.id);
+  }
+  return ids;
+}
+
 const [ItemsView, draggableItems] = useDragAndDrop(checklistItems, {
   dragHandle: ".list-item-drag-handle",
   // Touch reorder inside the (transformed) editor modal: mirror the board-card
@@ -80,12 +111,22 @@ const [ItemsView, draggableItems] = useDragAndDrop(checklistItems, {
   longPress: true,
   longPressDuration: 250,
   longPressClass: "list-item-longpress",
-  onDragstart: () => { dragInProgress = true; },
+  onDragstart: (event) => {
+    dragInProgress = true;
+    const id = (event.draggedNode.data.value as CheckListItemType).id;
+    const subitems = subitemIdsOf(id);
+    // Not in the same tick: browsers cancel a native drag when the layout changes
+    // during dragstart.
+    if (subitems.size) setTimeout(() => { if (dragInProgress) hiddenWhileDragging.value = subitems; });
+  },
   onDragend: (event) => {
     dragInProgress = false;
+    hiddenWhileDragging.value = new Set();
     const draggedItem = event.draggedNode.data.value as CheckListItemType;
     const allItems = event.values as CheckListItemType[];
-    emit("reorder", allItems, draggedItem);
+    // A copy: resetting the list below would change the order the surface gets.
+    emit("reorder", [...allItems], draggedItem);
+    dropCount.value++;
   },
   draggable: (el) => props.enableDrag && !(el && el.classList.contains('no-drag')),
   plugins: [animations()],

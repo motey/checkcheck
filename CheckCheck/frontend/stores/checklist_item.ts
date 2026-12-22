@@ -1,10 +1,8 @@
 import { defineStore } from "pinia";
 import type { Pinia } from "pinia";
-import { findNewPlacementForItem, sortBySubset } from "~/utils/helpers";
 import { isLocalFirstEnabled } from "@/utils/localFirst";
 import { useOutbox } from "@/composables/useOutbox";
 import {
-  fractionalIndexBetween,
   itemCreateOp,
   itemDeleteOp,
   itemPositionOp,
@@ -13,11 +11,14 @@ import {
   itemsCheckAllOp,
   itemsDeleteCheckedOp,
   itemsRemoveDuplicatesOp,
+  itemsSetCheckedOp,
+  itemsSetPositionsOp,
   itemsSortByNameOp,
   itemsUncheckAllOp,
   nextItemIndex,
 } from "@/utils/outboxOps";
 import { duplicateItemIdsToRemove, sortItemsByName } from "@/utils/itemBulk";
+import { itemGroup, planDrop, planOrphans, type PositionWrite } from "@/utils/itemTree";
 import { isOnline } from "@/utils/connectivity";
 
 /**
@@ -101,17 +102,49 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
   },
 
   actions: {
+    /**
+     * Persist a drag: `newOrder` is what the list shows after the drop. The rules
+     * (an item takes its subitems along, groups are never split) are in
+     * utils/itemTree.ts.
+     */
     async reorderChecklistItems(checkListId: string, newOrder: CheckListItemType[], movedItem: CheckListItemType) {
-      const placement = findNewPlacementForItem(movedItem, newOrder);
-      if (placement.placement == "above") {
-        await this.moveCheckListItemAboveOtherItem(checkListId, movedItem, placement.target_neighbor_item as CheckListItemType);
-      } else if (placement.placement == "below") {
-        await this.moveCheckListItemUnderOtherItem(checkListId, movedItem, placement.target_neighbor_item as CheckListItemType);
+      const items = this.checkListsItems[checkListId] ?? [];
+      await this.applyPositions(checkListId, planDrop(items, newOrder.map((i) => i.id), movedItem.id));
+    },
+    /**
+     * Apply position writes planned by utils/itemTree.ts: a single one as a plain
+     * position PATCH, several as one bulk op.
+     */
+    async applyPositions(checkListId: string, writes: PositionWrite[]) {
+      if (!writes.length) return;
+      if (writes.length === 1) {
+        const { id, ...pos } = writes[0]!;
+        await this.updatePosition(checkListId, id, pos as CheckListItemPositionUpdateType);
+        return;
       }
-      this.checkListsItems[checkListId] = sortBySubset(
-        this.checkListsItems[checkListId]!,
-        newOrder
-      ) as CheckListItemType[];
+      if (isLocalFirstEnabled()) return this._localSetPositions(checkListId, writes);
+      await this._legacyBulk(checkListId, "/api/checklist/{checklist_id}/items/set-positions", { items: writes });
+    },
+    /**
+     * Tick or untick an item together with its subitems. A plain state write when
+     * there is nothing below it. When only a part of the card is loaded (board
+     * preview), the server is asked to include subitems we may not know about.
+     */
+    async setChecked(checkListId: string, itemId: string, checked: boolean) {
+      const items = this.checkListsItems[checkListId] ?? [];
+      const ids = itemGroup(items, itemId).map((i) => i.id);
+      const complete =
+        this.checklistWasFullLoadedOnce[checkListId] ||
+        items.length >= (this.total_backend_count_per_checklist[checkListId] ?? 0);
+      if (ids.length <= 1 && complete) {
+        await this.updateState(checkListId, itemId, { checked } as CheckListItemStateUpdateType);
+        return;
+      }
+      if (isLocalFirstEnabled()) return this._localSetChecked(checkListId, ids, checked);
+      await this._legacyBulk(checkListId, "/api/checklist/{checklist_id}/items/set-checked", {
+        item_ids: ids,
+        checked,
+      });
     },
     async create(checkListId: string, checklistitem?: CheckListItemCreateType) {
       if (!checkListId) throw new Error("Checklistid empty");
@@ -197,7 +230,6 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
       if (!checkListId) throw new Error("checkListId empty");
       if (isLocalFirstEnabled()) return this._localDelete(checkListId, checklistidItemId);
       const { $checkapi } = useNuxtApp();
-      const index = this.checkListsItems[checkListId]!.findIndex((item) => item.id == checklistidItemId);
       try {
         await $checkapi("/api/checklist/{checklist_id}/item/{checklist_item_id}", {
           path: { checklist_id: checkListId, checklist_item_id: checklistidItemId },
@@ -207,7 +239,7 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
         console.error("Could not delete checklist item 'DELETE /checklist/" + checkListId + "/item/" + checklistidItemId + "'", error);
         throw error;
       }
-      if (index !== -1) this.checkListsItems[checkListId]!.splice(index, 1);
+      this._removeLocally(checkListId, new Set([checklistidItemId]));
     },
     async refreshAllCheckListItems(checkListId: string) {
       if (!checkListId) throw new Error("Checklistid empty");
@@ -432,12 +464,12 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
       }
     },
     /** Legacy (flag-off) bulk endpoint call, then re-read the card from the server. */
-    async _legacyBulk(checkListId: string, path: string): Promise<{ affected: number }> {
+    async _legacyBulk(checkListId: string, path: string, body?: Record<string, unknown>): Promise<{ affected: number }> {
       const { $checkapi } = useNuxtApp();
       let res: { affected: number };
       try {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        res = await ($checkapi as any)(path, { method: "post", path: { checklist_id: checkListId } });
+        res = await ($checkapi as any)(path, { method: "post", path: { checklist_id: checkListId }, body });
       } catch (error) {
         console.error("Bulk item operation failed 'POST " + path + "' for " + checkListId, error);
         throw error;
@@ -460,56 +492,6 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
         console.error("Could not refresh item state 'GET /checklist/" + checkListId + "/item/" + checklistidItemId + "/state'", error);
         throw error;
       }
-    },
-    async moveCheckListItemUnderOtherItem(
-      checkListId: string,
-      itemToMove: CheckListItemType,
-      otherItem: CheckListItemType
-    ): Promise<CheckListItemPositionType> {
-      if (isLocalFirstEnabled()) return this._localMoveItem(checkListId, itemToMove, otherItem, "under");
-      const { $checkapi } = useNuxtApp();
-      let resPos: CheckListItemPositionType;
-      try {
-        resPos = await $checkapi(
-          "/api/checklist/{checklist_id}/item/{checklist_item_id}/move/under/{other_checklist_item_id}",
-          {
-            path: { checklist_id: checkListId, checklist_item_id: itemToMove.id, other_checklist_item_id: otherItem.id },
-            method: "put",
-          }
-        );
-      } catch (error) {
-        console.error("Could not move item under another", error);
-        throw error;
-      }
-      const idx = this.checkListsItems[checkListId]!.findIndex((i) => i.id === itemToMove.id);
-      if (idx !== -1) this.checkListsItems[checkListId]![idx]!.position = resPos;
-      this._sort(checkListId);
-      return resPos;
-    },
-    async moveCheckListItemAboveOtherItem(
-      checkListId: string,
-      itemToMove: CheckListItemType,
-      otherItem: CheckListItemType
-    ): Promise<CheckListItemPositionType> {
-      if (isLocalFirstEnabled()) return this._localMoveItem(checkListId, itemToMove, otherItem, "above");
-      const { $checkapi } = useNuxtApp();
-      let resPos: CheckListItemPositionType;
-      try {
-        resPos = await $checkapi(
-          "/api/checklist/{checklist_id}/item/{checklist_item_id}/move/above/{other_checklist_item_id}",
-          {
-            path: { checklist_id: checkListId, checklist_item_id: itemToMove.id, other_checklist_item_id: otherItem.id },
-            method: "put",
-          }
-        );
-      } catch (error) {
-        console.error("Could not move item above another", error);
-        throw error;
-      }
-      const idx = this.checkListsItems[checkListId]!.findIndex((i) => i.id === itemToMove.id);
-      if (idx !== -1) this.checkListsItems[checkListId]![idx]!.position = resPos;
-      this._sort(checkListId);
-      return resPos;
     },
     async _sort(checkListId: string) {
       this.checkListsItems[checkListId]!.sort(compareByPositionThenId);
@@ -586,11 +568,14 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
       return row;
     },
     _localDelete(checkListId: string, checklistidItemId: string) {
-      const list = this.checkListsItems[checkListId];
-      const index = list?.findIndex((item) => item.id == checklistidItemId) ?? -1;
-      if (list && index !== -1) {
-        const removed = list[index]!;
-        list.splice(index, 1);
+      const list = this.checkListsItems[checkListId] ?? [];
+      const removed = list.find((item) => item.id == checklistidItemId);
+      if (removed) {
+        // The server outdents the subitems of a deleted item itself, but it never
+        // sees this delete if the item's own create is still queued (below).
+        // applyPositions is synchronous local-first.
+        void this.applyPositions(checkListId, planOrphans(list, new Set([checklistidItemId])));
+        this._removeLocally(checkListId, new Set([checklistidItemId]));
         this._adjustCounts(checkListId, -1, removed.state.checked ? -1 : 0, removed.state.checked ? 0 : -1);
       }
       // A delete whose create is still queued cancels out in the outbox (WI-7
@@ -646,8 +631,9 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
     _localSortByName(checkListId: string) {
       const list = this.checkListsItems[checkListId] ?? [];
       const now = new Date().toISOString();
-      sortItemsByName(list).forEach((it, rank) => {
-        if (it.position.index !== rank + 1) it.position = { ...it.position, index: rank + 1, updated_at: now };
+      sortItemsByName(list).forEach(({ item, level }, rank) => {
+        if (item.position.index === rank + 1 && item.position.indentation === level) return;
+        item.position = { ...item.position, index: rank + 1, indentation: level, updated_at: now };
       });
       if (this.checkListsItems[checkListId]) this._sort(checkListId);
       useOutbox().enqueue(itemsSortByNameOp(checkListId));
@@ -663,7 +649,7 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
       let removedChecked = 0;
       for (const it of list) if (remove.has(it.id) && it.state.checked) removedChecked++;
       if (remove.size) {
-        this.checkListsItems[checkListId] = list.filter((it) => !remove.has(it.id));
+        this._removeLocally(checkListId, remove);
         this._adjustCounts(checkListId, -remove.size, -removedChecked, -(remove.size - removedChecked));
       }
       useOutbox().enqueue(itemsRemoveDuplicatesOp(checkListId));
@@ -676,7 +662,7 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
      */
     _localDeleteChecked(checkListId: string) {
       const list = this.checkListsItems[checkListId] ?? [];
-      this.checkListsItems[checkListId] = list.filter((it) => !it.state.checked);
+      this._removeLocally(checkListId, new Set(list.filter((it) => it.state.checked).map((it) => it.id)));
       const checked = this.total_backend_count_checked_per_checklist[checkListId] ?? 0;
       const total = this.total_backend_count_per_checklist[checkListId] ?? 0;
       this.total_backend_count_per_checklist[checkListId] = Math.max(0, total - checked);
@@ -723,35 +709,41 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
       useOutbox().enqueue(itemPositionOp(checkListId, checklistidItemId, body));
       return resultPos;
     },
-    /**
-     * Offline reorder: compute the target's new fractional index client-side
-     * (mirroring the server's `move/{above,under}` midpoint math) and route it
-     * through `_localUpdatePosition`. Neighbours are read from the current cached
-     * order — sorted by (index, id) — exactly as the server reads current DB rows,
-     * so dragging an item to where it already sits is a harmless near-no-op.
-     */
-    _localMoveItem(
-      checkListId: string,
-      itemToMove: CheckListItemType,
-      otherItem: CheckListItemType,
-      direction: "above" | "under"
-    ): CheckListItemPositionType {
-      const sorted = (this.checkListsItems[checkListId] ?? []).slice().sort(compareByPositionThenId);
-      const otherIdx = sorted.findIndex((i) => i.id === otherItem.id);
-      const otherIndex = otherItem.position.index;
-      let newIndex: number;
-      if (direction === "under") {
-        // Land between the other item and its next-higher neighbour (or past the end).
-        const successor = otherIdx !== -1 ? sorted[otherIdx + 1] : undefined;
-        newIndex = fractionalIndexBetween(otherIndex, successor?.position.index ?? null);
-      } else {
-        // Land between the other item's next-lower neighbour and it (or before the start).
-        const predecessor = otherIdx !== -1 ? sorted[otherIdx - 1] : undefined;
-        newIndex = fractionalIndexBetween(predecessor?.position.index ?? null, otherIndex);
+    /** Optimistic bulk position write (see `applyPositions`): one outbox op. */
+    _localSetPositions(checkListId: string, writes: PositionWrite[]) {
+      const now = new Date().toISOString();
+      const byId = new Map(writes.map((w) => [w.id, w]));
+      for (const it of this.checkListsItems[checkListId] ?? []) {
+        const write = byId.get(it.id);
+        if (!write) continue;
+        const { id: _id, ...pos } = write;
+        it.position = { ...it.position, ...pos, updated_at: now };
       }
-      return this._localUpdatePosition(checkListId, itemToMove.id, {
-        index: newIndex,
-      } as CheckListItemPositionUpdateType);
+      if (this.checkListsItems[checkListId]) this._sort(checkListId);
+      useOutbox().enqueue(itemsSetPositionsOp(checkListId, writes));
+    },
+    /** Optimistic tick/untick of several items (see `setChecked`): one outbox op. */
+    _localSetChecked(checkListId: string, itemIds: string[], checked: boolean) {
+      const now = new Date().toISOString();
+      const ids = new Set(itemIds);
+      let flipped = 0;
+      for (const it of this.checkListsItems[checkListId] ?? []) {
+        if (!ids.has(it.id) || it.state.checked === checked) continue;
+        it.state = { ...it.state, checked, updated_at: now };
+        flipped++;
+      }
+      this._adjustCounts(checkListId, 0, checked ? flipped : -flipped, checked ? -flipped : flipped);
+      useOutbox().enqueue(itemsSetCheckedOp(checkListId, itemIds, checked));
+    },
+    /**
+     * Drop items from the loaded list; the subitems they leave behind become normal
+     * items, exactly as the server does it on every kind of delete.
+     */
+    _removeLocally(checkListId: string, ids: ReadonlySet<string>) {
+      const list = this.checkListsItems[checkListId] ?? [];
+      const orphans = new Set(planOrphans(list, ids).map((w) => w.id));
+      for (const it of list) if (orphans.has(it.id)) it.position = { ...it.position, indentation: 0 };
+      this.checkListsItems[checkListId] = list.filter((it) => !ids.has(it.id));
     },
     async _insertNewAtCorrectIndex(checkListItemList: CheckListItemType[], checklistitem: CheckListItemType) {
       if (checkListItemList.findIndex((item) => item.id == checklistitem.id) !== -1) {

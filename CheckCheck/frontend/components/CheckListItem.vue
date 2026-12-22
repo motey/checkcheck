@@ -5,12 +5,16 @@
     :can-check="canCheck"
     :can-edit="canEdit"
     :edit-mode="parentEditMode"
+    :level="level"
+    :can-indent="canIndent"
     :search-query="searchQuery"
     :text-color="textColor"
     @toggle="toggleCheck()"
     @update:text="onTextInput"
     @delete="(focusPrev: boolean) => emit('deleteItem', checkListItem!.id, focusPrev)"
     @add-after="emit('addItemAfter', checkListItem!.id)"
+    @indent="emit('indentItem', checkListItem!.id)"
+    @outdent="emit('outdentItem', checkListItem!.id)"
     @focus="onTextFocus"
     @blur="onTextBlur"
   >
@@ -54,12 +58,15 @@ import type { PropType } from "vue";
 import { useCheckListsItemStore } from "@/stores/checklist_item";
 import { markEditing, clearEditing } from "@/utils/editGuard";
 import { findMatchingCheckedItems } from "@/utils/normalizeItemText";
+import type { ItemLevel } from "@/utils/itemTree";
 import { revealRow } from "@/utils/revealRow";
 
 const props = defineProps({
   checkListItem: { type: Object as PropType<CheckListItemType>, required: false },
   parentCheckList: { type: Object as PropType<CheckListType>, required: true },
   parentEditMode: { type: Boolean, watch: true },
+  level: { type: Number as PropType<ItemLevel>, default: 0 },
+  canIndent: { type: Boolean, default: false },
 });
 
 const rowRef = ref();
@@ -67,7 +74,7 @@ const textFocused = ref(false);
 const checkListsItemStore = useCheckListsItemStore();
 const route = useRoute();
 const searchQuery = computed(() => (route.query.search as string) || null);
-const emit = defineEmits(["checkedItem", "addItemAfter", "deleteItem", "acceptSuggestion"]);
+const emit = defineEmits(["checkedItem", "addItemAfter", "deleteItem", "indentItem", "outdentItem", "acceptSuggestion"]);
 
 // Keep the local textarea guard AND the WI-10 store-apply guard in sync so an
 // incoming delta never clobbers the item text mid-edit (SYNC §4).
@@ -158,9 +165,12 @@ watch(viewportHeight, () => {
 function toggleCheck() {
   if (!canCheck.value) return;
   (async () => {
-    await checkListsItemStore.updateState(props.parentCheckList.id, props.checkListItem!.id, {
-      checked: !props.checkListItem!.state.checked,
-    } as CheckListItemStateUpdateType);
+    // Takes the item's subitems along.
+    await checkListsItemStore.setChecked(
+      props.parentCheckList.id,
+      props.checkListItem!.id,
+      !props.checkListItem!.state.checked
+    );
   })();
   emit("checkedItem");
 }
