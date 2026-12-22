@@ -37,7 +37,7 @@ import {
 import { resolve } from "path";
 import { waitForSyncLive } from "./helpers/sync";
 
-const AUTH_STATE_FILE = resolve(__dirname, ".auth/state.json");
+const AUTH_STATE_FILE = resolve(import.meta.dirname, ".auth/state.json");
 
 // Credentials match auth.setup.ts / provisioning_data/test_users.yaml.
 const TEST_USER = { username: "testuser01", password: "testuserpw_secure1" };

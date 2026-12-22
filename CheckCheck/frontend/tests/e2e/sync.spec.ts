@@ -39,7 +39,7 @@ import { test, expect, type Page, type BrowserContext } from "@playwright/test";
 import { resolve } from "path";
 import { waitForSyncLive } from "./helpers/sync";
 
-const AUTH_STATE_FILE = resolve(__dirname, ".auth/state.json");
+const AUTH_STATE_FILE = resolve(import.meta.dirname, ".auth/state.json");
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 

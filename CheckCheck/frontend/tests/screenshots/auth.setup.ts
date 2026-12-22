@@ -8,7 +8,7 @@
 import { test as setup, expect } from "@playwright/test";
 import { resolve } from "path";
 
-const AUTH_STATE_FILE = resolve(__dirname, ".auth/state.json");
+const AUTH_STATE_FILE = resolve(import.meta.dirname, ".auth/state.json");
 
 export const ADMIN = { username: "admin3", password: "password123" };
 

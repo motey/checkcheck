@@ -1,7 +1,7 @@
 import { readFile, unlink, access } from "fs/promises";
 import { resolve } from "path";
 
-const PID_FILE = resolve(__dirname, ".e2e-server.pid");
+const PID_FILE = resolve(import.meta.dirname, ".e2e-server.pid");
 
 export default async function globalTeardown(): Promise<void> {
   try {
