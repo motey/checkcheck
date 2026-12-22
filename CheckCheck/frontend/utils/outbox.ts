@@ -51,6 +51,8 @@ export type OutboxOpKind =
   | "bulk_remove_duplicates"
   | "bulk_set_checked"
   | "bulk_set_positions"
+  | "bulk_set_kind"
+  | "bulk_delete_section"
   | "duplicate"
   | "move_checked";
 
@@ -333,7 +335,7 @@ function itemOpFields(op: OutboxOp): EditGuardField[] {
   const body = op.request.body ?? {};
   switch (op.kind) {
     case "update":
-      return "text" in body ? ["text"] : [];
+      return (["text", "collapsed"] as const).filter((field) => field in body);
     case "state":
       return ["state.checked"];
     case "position": {
@@ -387,6 +389,18 @@ function bulkItemWrites(op: Pick<OutboxOp, "kind" | "request">): OwnWrite[] {
         .filter((key) => it[key] !== undefined)
         .map((key): OwnWrite => ({ kind: "item", id: it.id, field: `position.${key}`, value: it[key] }))
     );
+  }
+  if (op.kind === "bulk_set_kind") {
+    const id = body.item_id as string;
+    const write = (field: EditGuardField, value: unknown): OwnWrite => ({ kind: "item", id, field, value });
+    // The server resets the other three along with the kind.
+    return [
+      write("kind", body.kind),
+      write("collapsed", false),
+      write("state.checked", false),
+      write("position.indentation", 0),
+      ...("text" in body ? [write("text", body.text)] : []),
+    ];
   }
   return [];
 }
@@ -445,6 +459,8 @@ const GUARDED_FIELDS: ReadonlySet<string> = new Set<EditGuardField>([
   "text",
   "color_id",
   "labels",
+  "kind",
+  "collapsed",
   "state.checked",
   "position.index",
   "position.indentation",
@@ -473,7 +489,9 @@ export function opOwnWrites(op: OutboxOpInput): OwnWrite[] {
     return checklistId ? [{ kind: "checklist", id: checklistId, field: "labels", value: ANY_OWN_VALUE }] : [];
   }
   if (op.kind === "delete") return [];
-  if (op.kind === "bulk_set_checked" || op.kind === "bulk_set_positions") return bulkItemWrites(op);
+  if (op.kind === "bulk_set_checked" || op.kind === "bulk_set_positions" || op.kind === "bulk_set_kind") {
+    return bulkItemWrites(op);
+  }
   const prefix = op.kind === "state" ? "state." : op.kind === "position" ? "position." : "";
   const writes: OwnWrite[] = [];
   const visit = (obj: Record<string, unknown>, path: string): void => {

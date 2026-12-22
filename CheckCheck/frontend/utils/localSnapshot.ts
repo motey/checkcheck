@@ -1,4 +1,5 @@
 import type { Pinia } from "pinia";
+import { countItems } from "@/utils/itemTree";
 import { watchDebounced } from "@vueuse/core";
 import { useCheckListsStore } from "@/stores/checklist";
 import { useCheckListsItemStore } from "@/stores/checklist_item";
@@ -61,6 +62,7 @@ const SPECS: PersistSpec[] = [
       total_backend_count_per_checklist: s.total_backend_count_per_checklist,
       total_backend_count_unchecked_per_checklist: s.total_backend_count_unchecked_per_checklist,
       total_backend_count_checked_per_checklist: s.total_backend_count_checked_per_checklist,
+      unloaded_section_counts: s.unloaded_section_counts,
     }),
   },
   {
@@ -356,10 +358,10 @@ async function rebuildFromFull(pinia: Pinia, res: ChangesResponseType): Promise<
   const fullyLoaded: Record<string, boolean> = {};
   for (const [clId, list] of Object.entries(itemsByChecklist)) {
     list.sort((a, b) => a.position.index - b.position.index || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    const c = list.filter((i) => i.state.checked).length;
-    total[clId] = list.length;
-    checked[clId] = c;
-    unchecked[clId] = list.length - c;
+    const c = countItems(list);
+    total[clId] = c.total;
+    checked[clId] = c.checked;
+    unchecked[clId] = c.unchecked;
     fullyLoaded[clId] = true;
   }
 
@@ -383,10 +385,10 @@ async function rebuildFromFull(pinia: Pinia, res: ChangesResponseType): Promise<
     const list = survivingItems[card.id] ?? [];
     itemStore.checkListsItems[card.id] = list;
     itemStore.checklistWasFullLoadedOnce[card.id] = true;
-    const c = list.filter((i) => i.state.checked).length;
-    itemStore.total_backend_count_per_checklist[card.id] = list.length;
-    itemStore.total_backend_count_checked_per_checklist[card.id] = c;
-    itemStore.total_backend_count_unchecked_per_checklist[card.id] = list.length - c;
+    const c = countItems(list);
+    itemStore.total_backend_count_per_checklist[card.id] = c.total;
+    itemStore.total_backend_count_checked_per_checklist[card.id] = c.checked;
+    itemStore.total_backend_count_unchecked_per_checklist[card.id] = c.unchecked;
   }
   if (survivingCards.length > 0) {
     checkListStore.total_backend_count += survivingCards.length;

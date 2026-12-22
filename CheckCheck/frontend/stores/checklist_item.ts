@@ -10,15 +10,30 @@ import {
   itemUpdateOp,
   itemsCheckAllOp,
   itemsDeleteCheckedOp,
+  itemsDeleteSectionOp,
   itemsRemoveDuplicatesOp,
   itemsSetCheckedOp,
+  itemsSetKindOp,
   itemsSetPositionsOp,
   itemsSortByNameOp,
   itemsUncheckAllOp,
   nextItemIndex,
 } from "@/utils/outboxOps";
 import { duplicateItemIdsToRemove, sortItemsByName } from "@/utils/itemBulk";
-import { itemGroup, planDrop, planOrphans, type PositionWrite } from "@/utils/itemTree";
+import {
+  countItems,
+  headingAt,
+  isHeading,
+  itemGroup,
+  planDrop,
+  planOrphans,
+  planSetKind,
+  sectionCounts,
+  sectionItems,
+  type ItemKind,
+  type PositionWrite,
+  type SectionCounts,
+} from "@/utils/itemTree";
 import { isOnline } from "@/utils/connectivity";
 
 /**
@@ -64,6 +79,12 @@ export type CheckListItemState = {
   total_backend_count_per_checklist: { [key: string]: number };
   total_backend_count_unchecked_per_checklist: { [key: string]: number };
   total_backend_count_checked_per_checklist: { [key: string]: number };
+  /**
+   * Per card and heading id: the items of the section that are NOT loaded (board
+   * preview). Added to the loaded ones this gives the real counts, and every local
+   * change to a loaded item is reflected without extra bookkeeping.
+   */
+  unloaded_section_counts: { [key: string]: Record<string, SectionCounts> };
 };
 
 export const useCheckListsItemStore = defineStore("checkListitem", {
@@ -74,6 +95,7 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
       total_backend_count_per_checklist: {},
       total_backend_count_unchecked_per_checklist: {},
       total_backend_count_checked_per_checklist: {},
+      unloaded_section_counts: {},
     } as CheckListItemState),
   getters: {
     getCheckListItems: (state) => {
@@ -84,12 +106,26 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
         return limit !== null ? filtered.slice(0, limit) : filtered;
       };
     },
+    /** Item counts per heading id, over all items of the card, loaded or not. */
+    getSectionCounts:
+      (state) =>
+      (checkListId: string): Record<string, SectionCounts> => {
+        const counts = sectionCounts(state.checkListsItems[checkListId] ?? []);
+        if (state.checklistWasFullLoadedOnce[checkListId]) return counts;
+        for (const [id, rest] of Object.entries(state.unloaded_section_counts[checkListId] ?? {})) {
+          const loaded = counts[id];
+          if (loaded) counts[id] = { total: loaded.total + rest.total, checked: loaded.checked + rest.checked };
+        }
+        return counts;
+      },
+    /** Items, checked or not. Headings never count. */
     getItemCount:
       (state) =>
       (checkListId: string, checked: boolean | null = null) => {
         if (checkListId in state.checklistWasFullLoadedOnce && state.checklistWasFullLoadedOnce[checkListId]) {
           return (
             state.checkListsItems[checkListId]?.filter((item) => {
+              if (isHeading(item)) return false;
               if (checked === null) return true;
               return item.state.checked === checked;
             }).length ?? 0
@@ -104,12 +140,17 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
   actions: {
     /**
      * Persist a drag: `newOrder` is what the list shows after the drop. The rules
-     * (an item takes its subitems along, groups are never split) are in
+     * (an item takes its subitems along, a heading its section) are in
      * utils/itemTree.ts.
+     *
+     * Returns false when a section cannot be moved because only a part of the card is
+     * available: the unknown items would be left behind in another section.
      */
-    async reorderChecklistItems(checkListId: string, newOrder: CheckListItemType[], movedItem: CheckListItemType) {
+    async reorderChecklistItems(checkListId: string, newOrder: CheckListItemType[], movedItem: CheckListItemType): Promise<boolean> {
+      if (isHeading(movedItem) && !(await this.ensureAllItemsLoaded(checkListId))) return false;
       const items = this.checkListsItems[checkListId] ?? [];
       await this.applyPositions(checkListId, planDrop(items, newOrder.map((i) => i.id), movedItem.id));
+      return true;
     },
     /**
      * Apply position writes planned by utils/itemTree.ts: a single one as a plain
@@ -135,7 +176,7 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
       const ids = itemGroup(items, itemId).map((i) => i.id);
       const complete =
         this.checklistWasFullLoadedOnce[checkListId] ||
-        items.length >= (this.total_backend_count_per_checklist[checkListId] ?? 0);
+        countItems(items).total >= (this.total_backend_count_per_checklist[checkListId] ?? 0);
       if (ids.length <= 1 && complete) {
         await this.updateState(checkListId, itemId, { checked } as CheckListItemStateUpdateType);
         return;
@@ -146,8 +187,39 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
         checked,
       });
     },
+    /**
+     * Turn an item into a heading or back, optionally with a new text. The levels of
+     * the items below it follow (planSetKind), on the server as well.
+     */
+    async setKind(checkListId: string, itemId: string, kind: ItemKind, text?: string) {
+      if (isLocalFirstEnabled()) return this._localSetKind(checkListId, itemId, kind, text);
+      await this._legacyBulk(checkListId, "/api/checklist/{checklist_id}/items/set-kind", {
+        item_id: itemId,
+        kind,
+        ...(text === undefined ? {} : { text }),
+      });
+    },
+    /** Delete a heading together with all items of its section, checked or not. */
+    async deleteSection(checkListId: string, sectionId: string) {
+      if (isLocalFirstEnabled()) return this._localDeleteSection(checkListId, sectionId);
+      await this._legacyBulk(checkListId, "/api/checklist/{checklist_id}/items/delete-section", {
+        section_id: sectionId,
+      });
+    },
+    /** Fold or unfold a section, for everybody on the card. */
+    async setCollapsed(checkListId: string, headingId: string, collapsed: boolean) {
+      await this.update(checkListId, headingId, { collapsed } as CheckListItemUpdateType);
+    },
+    /**
+     * Create an item. One that lands in a collapsed section unfolds it, or it would be
+     * invisible while the user types.
+     */
     async create(checkListId: string, checklistitem?: CheckListItemCreateType) {
       if (!checkListId) throw new Error("Checklistid empty");
+      if (checklistitem?.kind !== "heading") {
+        const heading = headingAt(this.checkListsItems[checkListId] ?? [], checklistitem?.position?.index ?? undefined);
+        if (heading?.collapsed) await this.setCollapsed(checkListId, heading.id, false);
+      }
       if (isLocalFirstEnabled()) return this._localCreate(checkListId, checklistitem);
       const { $checkapi } = useNuxtApp();
       let resChecklistItem: CheckListItemType;
@@ -170,12 +242,13 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
      * per item (offline capable, idempotent by client id), and each lands one
      * step past the current last index, i.e. where a new item normally goes.
      */
-    async createMany(checkListId: string, entries: ReadonlyArray<{ text: string; checked: boolean }>) {
+    async createMany(checkListId: string, entries: ReadonlyArray<{ text: string; checked: boolean; kind?: ItemKind }>) {
       const created: CheckListItemType[] = [];
       for (const entry of entries) {
         created.push(
           await this.create(checkListId, {
             text: entry.text,
+            kind: entry.kind ?? "item",
             state: { checked: entry.checked },
           } as CheckListItemCreateType)
         );
@@ -269,6 +342,7 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
       delete this.total_backend_count_per_checklist[checkListId];
       delete this.total_backend_count_unchecked_per_checklist[checkListId];
       delete this.total_backend_count_checked_per_checklist[checkListId];
+      delete this.unloaded_section_counts[checkListId];
     },
     async fetchMultipleChecklistsItemsPreview(
       checklist_ids: string[] = [],
@@ -308,6 +382,16 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
         if (force || !(checkListId in this.checkListsItems) || this.checkListsItems[checkListId]!.length == 0) {
           this.checkListsItems[checkListId] = resChecklistPage[checkListId]!.items as CheckListItemType[];
         }
+        const loaded = sectionCounts(this.checkListsItems[checkListId]!);
+        this.unloaded_section_counts[checkListId] = Object.fromEntries(
+          Object.entries(resChecklistPage[checkListId]!.sections ?? {}).map(([id, section]) => [
+            id,
+            {
+              total: Math.max(0, section.item_count - (loaded[id]?.total ?? 0)),
+              checked: Math.max(0, section.item_checked_count - (loaded[id]?.checked ?? 0)),
+            },
+          ])
+        );
         this.total_backend_count_per_checklist[checkListId] = resChecklistPage[checkListId]!.item_count;
         this.total_backend_count_unchecked_per_checklist[checkListId] = resChecklistPage[checkListId]!.item_unchecked_count;
         this.total_backend_count_checked_per_checklist[checkListId] = resChecklistPage[checkListId]!.item_checked_count;
@@ -329,6 +413,7 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
         this.total_backend_count_per_checklist[checkListId] = 0;
         this.total_backend_count_unchecked_per_checklist[checkListId] = 0;
         this.total_backend_count_checked_per_checklist[checkListId] = 0;
+        delete this.unloaded_section_counts[checkListId];
         this.checklistWasFullLoadedOnce[checkListId] = false;
       }
       this._sortAll();
@@ -380,19 +465,20 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
       }
     },
     /**
-     * Bulk "uncheck all items": uncheck every item of the card. Local-first
+     * Bulk "uncheck all items" of the card, or of one section. Local-first
      * (offline-safe) — one outbox op, reconciled by the delta pull's
      * preview-count refresh. Legacy path hits the endpoint then re-reads the
      * authoritative counts/items.
      */
-    async uncheckAllItems(checkListId: string) {
+    async uncheckAllItems(checkListId: string, sectionId?: string) {
       if (!checkListId) throw new Error("checkListId empty");
-      if (isLocalFirstEnabled()) return this._localSetAllChecked(checkListId, false);
+      if (isLocalFirstEnabled()) return this._localSetAllChecked(checkListId, false, sectionId);
       const { $checkapi } = useNuxtApp();
       try {
         await $checkapi("/api/checklist/{checklist_id}/items/uncheck-all", {
           method: "post",
           path: { checklist_id: checkListId },
+          ...(sectionId ? { body: { section_id: sectionId } } : {}),
         });
       } catch (error) {
         console.error("Could not uncheck all items 'POST /checklist/" + checkListId + "/items/uncheck-all'", error);
@@ -401,18 +487,19 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
       await this.fetchMultipleChecklistsItemsPreview([checkListId], null, true);
     },
     /**
-     * Bulk "delete checked items": soft-delete every checked item of the card.
+     * Bulk "delete checked items" of the card, or of one section.
      * Local-first (offline-safe) — one outbox op, reconciled by the delta pull.
      * Legacy path hits the endpoint then re-reads the authoritative counts/items.
      */
-    async deleteCheckedItems(checkListId: string) {
+    async deleteCheckedItems(checkListId: string, sectionId?: string) {
       if (!checkListId) throw new Error("checkListId empty");
-      if (isLocalFirstEnabled()) return this._localDeleteChecked(checkListId);
+      if (isLocalFirstEnabled()) return this._localDeleteChecked(checkListId, sectionId);
       const { $checkapi } = useNuxtApp();
       try {
         await $checkapi("/api/checklist/{checklist_id}/items/delete-checked", {
           method: "post",
           path: { checklist_id: checkListId },
+          ...(sectionId ? { body: { section_id: sectionId } } : {}),
         });
       } catch (error) {
         console.error("Could not delete checked items 'POST /checklist/" + checkListId + "/items/delete-checked'", error);
@@ -421,10 +508,14 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
       await this.fetchMultipleChecklistsItemsPreview([checkListId], null, true);
     },
     /** Bulk "check all items": the counterpart of `uncheckAllItems`. */
-    async checkAllItems(checkListId: string) {
+    async checkAllItems(checkListId: string, sectionId?: string) {
       if (!checkListId) throw new Error("checkListId empty");
-      if (isLocalFirstEnabled()) return this._localSetAllChecked(checkListId, true);
-      await this._legacyBulk(checkListId, "/api/checklist/{checklist_id}/items/check-all");
+      if (isLocalFirstEnabled()) return this._localSetAllChecked(checkListId, true, sectionId);
+      await this._legacyBulk(
+        checkListId,
+        "/api/checklist/{checklist_id}/items/check-all",
+        sectionId ? { section_id: sectionId } : undefined
+      );
     },
     /**
      * Bulk "sort items by name": the server rewrites every position A to Z (one
@@ -534,20 +625,30 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
       // that passed an explicit index (e.g. "add item after") keeps it.
       const index = checklistitem?.position?.index ?? nextItemIndex(list);
       const indentation = checklistitem?.position?.indentation ?? 0;
-      const checked = checklistitem?.state?.checked ?? false;
+      const kind = checklistitem?.kind ?? "item";
+      const collapsed = checklistitem?.collapsed ?? false;
+      const counts = kind === "heading" ? 0 : 1;
+      const checked = counts > 0 && (checklistitem?.state?.checked ?? false);
       const text = checklistitem?.text ?? "";
       const row: CheckListItemType = {
         id,
         checklist_id: checkListId,
         text,
+        kind,
+        collapsed,
         updated_at: now,
         position: { index, indentation, updated_at: now },
         state: { checked, updated_at: now },
       };
       this._insertNewAtCorrectIndex(list, row);
-      this._adjustCounts(checkListId, 1, checked ? 1 : 0, checked ? 0 : 1);
+      this._adjustCounts(checkListId, counts, checked ? 1 : 0, checked ? 0 : counts);
       useOutbox().enqueue(
-        itemCreateOp(checkListId, id, { text, position: { index, indentation }, state: { checked } })
+        itemCreateOp(checkListId, id, {
+          text,
+          ...(kind === "heading" ? { kind, collapsed } : {}),
+          position: { index, indentation },
+          state: { checked },
+        })
       );
       return row;
     },
@@ -564,7 +665,7 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
         row = { ...list[index]!, ...checklistitem, updated_at: now };
         list.splice(index, 1, row);
       }
-      useOutbox().enqueue(itemUpdateOp(checkListId, checklistidItemId, { text: checklistitem.text }));
+      useOutbox().enqueue(itemUpdateOp(checkListId, checklistidItemId, { ...checklistitem }));
       return row;
     },
     _localDelete(checkListId: string, checklistidItemId: string) {
@@ -576,7 +677,9 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
         // applyPositions is synchronous local-first.
         void this.applyPositions(checkListId, planOrphans(list, new Set([checklistidItemId])));
         this._removeLocally(checkListId, new Set([checklistidItemId]));
-        this._adjustCounts(checkListId, -1, removed.state.checked ? -1 : 0, removed.state.checked ? 0 : -1);
+        if (!isHeading(removed)) {
+          this._adjustCounts(checkListId, -1, removed.state.checked ? -1 : 0, removed.state.checked ? 0 : -1);
+        }
       }
       // A delete whose create is still queued cancels out in the outbox (WI-7
       // coalesce rule 2), so an item created-then-deleted offline never hits the
@@ -610,18 +713,30 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
      * enqueue the single bulk op. For a preview card only the loaded slice is
      * flipped, but the count maps are set from the authoritative total; the
      * delta pull + `schedulePreviewCountsRefresh` converges the rest to server
-     * truth.
+     * truth. With `sectionId` the same for the items of one section.
      */
-    _localSetAllChecked(checkListId: string, checked: boolean) {
-      const list = this.checkListsItems[checkListId] ?? [];
+    _localSetAllChecked(checkListId: string, checked: boolean, sectionId?: string) {
+      const all = this.checkListsItems[checkListId] ?? [];
+      const before = sectionId ? this.getSectionCounts(checkListId)[sectionId] : undefined;
+      const list = sectionId ? sectionItems(all, sectionId) : all.filter((it) => !isHeading(it));
       const now = new Date().toISOString();
       for (const it of list) {
         if (it.state.checked !== checked) it.state = { ...it.state, checked, updated_at: now };
       }
-      const total = this.total_backend_count_per_checklist[checkListId] ?? list.length;
-      this.total_backend_count_checked_per_checklist[checkListId] = checked ? total : 0;
-      this.total_backend_count_unchecked_per_checklist[checkListId] = checked ? 0 : total;
-      useOutbox().enqueue(checked ? itemsCheckAllOp(checkListId) : itemsUncheckAllOp(checkListId));
+      for (const [id, rest] of Object.entries(this.unloaded_section_counts[checkListId] ?? {})) {
+        if (!sectionId || id === sectionId) rest.checked = checked ? rest.total : 0;
+      }
+      if (sectionId) {
+        const flipped = before ? (checked ? before.total - before.checked : before.checked) : 0;
+        this._adjustCounts(checkListId, 0, checked ? flipped : -flipped, checked ? -flipped : flipped);
+      } else {
+        const total = this.total_backend_count_per_checklist[checkListId] ?? list.length;
+        this.total_backend_count_checked_per_checklist[checkListId] = checked ? total : 0;
+        this.total_backend_count_unchecked_per_checklist[checkListId] = checked ? 0 : total;
+      }
+      useOutbox().enqueue(
+        checked ? itemsCheckAllOp(checkListId, sectionId) : itemsUncheckAllOp(checkListId, sectionId)
+      );
     },
     /**
      * Optimistic "sort by name": give the loaded items the server's `rank + 1`
@@ -659,16 +774,68 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
      * Optimistic "delete checked": drop every checked item from the loaded slice
      * and adjust the count maps (total shrinks by the checked count, checked→0),
      * then enqueue the single bulk op. Preview cards reconcile via the delta pull.
+     * With `sectionId` the same for one section.
      */
-    _localDeleteChecked(checkListId: string) {
-      const list = this.checkListsItems[checkListId] ?? [];
+    _localDeleteChecked(checkListId: string, sectionId?: string) {
+      const all = this.checkListsItems[checkListId] ?? [];
+      const list = sectionId ? sectionItems(all, sectionId) : all;
+      const checked = sectionId
+        ? this.getSectionCounts(checkListId)[sectionId]?.checked ?? 0
+        : this.total_backend_count_checked_per_checklist[checkListId] ?? 0;
       this._removeLocally(checkListId, new Set(list.filter((it) => it.state.checked).map((it) => it.id)));
-      const checked = this.total_backend_count_checked_per_checklist[checkListId] ?? 0;
+      for (const [id, rest] of Object.entries(this.unloaded_section_counts[checkListId] ?? {})) {
+        if (sectionId && id !== sectionId) continue;
+        rest.total -= rest.checked;
+        rest.checked = 0;
+      }
+      if (sectionId) {
+        this._adjustCounts(checkListId, -checked, -checked, 0);
+        useOutbox().enqueue(itemsDeleteCheckedOp(checkListId, sectionId));
+        return;
+      }
       const total = this.total_backend_count_per_checklist[checkListId] ?? 0;
       this.total_backend_count_per_checklist[checkListId] = Math.max(0, total - checked);
       this.total_backend_count_checked_per_checklist[checkListId] = 0;
       // unchecked count is unchanged.
       useOutbox().enqueue(itemsDeleteCheckedOp(checkListId));
+    },
+    /** Optimistic "delete section": one outbox op for the heading and its items. */
+    _localDeleteSection(checkListId: string, sectionId: string) {
+      const counts = this.getSectionCounts(checkListId)[sectionId];
+      if (counts) {
+        const ids = sectionItems(this.checkListsItems[checkListId] ?? [], sectionId).map((it) => it.id);
+        this._removeLocally(checkListId, new Set([sectionId, ...ids]));
+        this._adjustCounts(checkListId, -counts.total, -counts.checked, counts.checked - counts.total);
+      }
+      useOutbox().enqueue(itemsDeleteSectionOp(checkListId, sectionId));
+    },
+    /** Optimistic conversion (see `setKind`): one outbox op. */
+    _localSetKind(checkListId: string, itemId: string, kind: ItemKind, text?: string) {
+      const list = this.checkListsItems[checkListId] ?? [];
+      const item = list.find((it) => it.id === itemId);
+      if (item && isHeading(item) !== (kind === "heading")) {
+        const writes = planSetKind(list, itemId, kind);
+        const now = new Date().toISOString();
+        for (const it of list) {
+          if (writes.some((w) => w.id === it.id)) it.position = { ...it.position, indentation: 0, updated_at: now };
+        }
+        if (kind === "heading") {
+          this._adjustCounts(checkListId, -1, item.state.checked ? -1 : 0, item.state.checked ? 0 : -1);
+        } else {
+          this._adjustCounts(checkListId, 1, 0, 1);
+        }
+        item.kind = kind;
+        item.collapsed = false;
+        item.state = { ...item.state, checked: false, updated_at: now };
+        // The server changes the items below itself, but it never sees the conversion
+        // if the item is deleted while its own create is still queued.
+        const below = writes.filter((w) => w.id !== itemId);
+        if (below.length && useOutbox().queuedCreateIds("item").has(itemId)) {
+          useOutbox().enqueue(itemsSetPositionsOp(checkListId, below));
+        }
+      }
+      if (item && text !== undefined) item.text = text;
+      useOutbox().enqueue(itemsSetKindOp(checkListId, itemId, kind, text));
     },
     /**
      * Optimistic position write (index and/or indentation). Mutates the cached
@@ -728,7 +895,7 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
       const ids = new Set(itemIds);
       let flipped = 0;
       for (const it of this.checkListsItems[checkListId] ?? []) {
-        if (!ids.has(it.id) || it.state.checked === checked) continue;
+        if (!ids.has(it.id) || isHeading(it) || it.state.checked === checked) continue;
         it.state = { ...it.state, checked, updated_at: now };
         flipped++;
       }

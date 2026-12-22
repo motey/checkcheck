@@ -655,6 +655,19 @@ export const useCheckListsStore = defineStore("checkList", {
       itemStore.total_backend_count_per_checklist[newId] = plan.counts.total;
       itemStore.total_backend_count_checked_per_checklist[newId] = plan.counts.checked;
       itemStore.total_backend_count_unchecked_per_checklist[newId] = plan.counts.unchecked;
+      // The part of the sections that is not loaded goes along by count.
+      const unloaded = itemStore.unloaded_section_counts;
+      unloaded[newId] = {};
+      for (const [headingId, rest] of Object.entries(unloaded[sourceId] ?? {})) {
+        const copyId = plan.itemIds[headingId];
+        if (mode === "duplicate") {
+          if (copyId) unloaded[newId]![copyId] = { total: rest.total, checked: 0 };
+          continue;
+        }
+        if (copyId) unloaded[newId]![copyId] = { total: rest.checked, checked: rest.checked };
+        rest.total -= rest.checked;
+        rest.checked = 0;
+      }
       if (mode === "move_checked") {
         // The checked items leave the source: the same local effect as "Delete
         // checked items" (unchecked count unchanged, checked count to zero).

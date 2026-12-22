@@ -3,6 +3,7 @@ import { useCheckListsStore } from "@/stores/checklist";
 import { useCheckListsItemStore } from "@/stores/checklist_item";
 import { usePermissions } from "@/composables/usePermissions";
 import { duplicateItemIdsToRemove, itemsToMarkdown } from "@/utils/itemBulk";
+import { itemsInTextOrder } from "@/utils/itemTree";
 import { copyTextToClipboard } from "@/utils/clipboard";
 
 /**
@@ -25,11 +26,12 @@ export function useItemBulkActions(checkListId: () => string) {
   const totalCount = computed(() => itemStore.getItemCount(checkListId()));
   const uncheckedCount = computed(() => itemStore.getItemCount(checkListId(), false));
 
-  /** Items in the order the card shows them (unchecked first when separated). */
+  /** Items as the card shows them (per section, unchecked first when separated). */
   function itemsInDisplayOrder() {
-    const items = itemStore.getCheckListItems(checkListId());
-    if (!checkList.value?.checked_items_seperated) return items;
-    return [...items.filter((i) => !i.state.checked), ...items.filter((i) => i.state.checked)];
+    return itemsInTextOrder(
+      itemStore.getCheckListItems(checkListId()),
+      checkList.value?.checked_items_seperated ?? false
+    );
   }
 
   function checkAll() {
@@ -96,7 +98,7 @@ export function useItemBulkActions(checkListId: () => string) {
       toast.add({ title: "Could not copy the list", description: "The clipboard is not available here.", color: "error" });
       return;
     }
-    const copied = (await text).split("\n").filter(Boolean).length;
+    const copied = (await text).split("\n").filter((line) => line.startsWith("- [")).length;
     const label = `${copied} ${copied === 1 ? "item" : "items"}`;
     if (complete) {
       toast.add({ title: "List copied", description: `${label} copied as a Markdown checklist.`, color: "primary" });
