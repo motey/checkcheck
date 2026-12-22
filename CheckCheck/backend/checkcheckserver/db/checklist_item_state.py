@@ -143,6 +143,7 @@ class CheckListItemStateCRUD(
             )
             .where(CheckListItem.checklist_id == checklist_id)
             .where(col(CheckListItem.deleted_at).is_(None))
+            .where(CheckListItem.kind == "item")
             .where(CheckListItemState.checked == (not checked))
         )
         result = await self.session.exec(query)

@@ -26,11 +26,11 @@ from sqlmodel import (
     func,
     col,
     desc,
-    case,
     and_,
     or_,
 )
 from collections import defaultdict
+from dataclasses import dataclass, field
 from sqlalchemy import func
 from sqlalchemy.orm import (
     contains_eager,
@@ -42,8 +42,6 @@ from sqlalchemy.orm import (
 import uuid
 
 
-from sqlalchemy.orm import aliased
-from sqlalchemy.sql import over
 from collections import defaultdict
 
 
@@ -66,12 +64,54 @@ from checkcheckserver.model.checklist_position import CheckListPosition
 from checkcheckserver.db._base_crud import create_crud_base
 from checkcheckserver.model._base_model import naive_utc_now
 from checkcheckserver.item_text import item_sort_key, normalize_item_text
-from checkcheckserver.item_tree import ItemTree
+from checkcheckserver.item_tree import ItemTree, is_heading, preview_window
 from checkcheckserver.api.paginator import QueryParamsInterface
 
 
 log = get_logger()
 config = Config()
+
+
+@dataclass
+class SectionCounts:
+    """Item counts of one section; key is its heading's id."""
+
+    item_count: int = 0
+    item_checked_count: int = 0
+
+
+@dataclass
+class CheckListPreview:
+    """A board card's first rows plus counts over all its items."""
+
+    items: List[CheckListItem]
+    item_count: int = 0
+    item_checked_count: int = 0
+    sections: Dict[uuid.UUID, SectionCounts] = field(default_factory=dict)
+
+
+@dataclass
+class _PreviewRow:
+    """Just the columns the item list rules read, shaped like a CheckListItem."""
+
+    id: uuid.UUID
+    kind: str
+    collapsed: bool
+    index: float
+    indentation: int
+    checked: bool
+
+    @property
+    def position(self) -> "_PreviewRow":
+        return self
+
+    @property
+    def state(self) -> "_PreviewRow":
+        return self
+
+
+# Rows fetched per query, well below the bind parameter limit of either database.
+_ID_CHUNK = 5000
 
 
 class CheckListItemCRUD(
@@ -87,8 +127,11 @@ class CheckListItemCRUD(
         self,
         checklist_id: Optional[uuid.UUID] = None,
         checked: Optional[bool] = None,
+        include_headings: bool = False,
     ) -> int:
         query = select(func.count()).select_from(CheckListItem)
+        if not include_headings:
+            query = query.where(CheckListItem.kind == "item")
         query = query.where(col(CheckListItem.deleted_at).is_(None))
         if checklist_id is not None:
             query = query.where(CheckListItem.checklist_id == checklist_id)
@@ -150,9 +193,11 @@ class CheckListItemCRUD(
             raise raise_exception_if_none
         return obj
 
-    async def delete_checked_items(self, checklist_id: uuid.UUID) -> int:
+    async def delete_checked_items(
+        self, checklist_id: uuid.UUID, section_id: Optional[uuid.UUID] = None
+    ) -> int:
         """Bulk "delete checked": soft-delete (tombstone) every checked, live item
-        of this checklist in a single transaction.
+        of this checklist (or of one of its sections) in a single transaction.
 
         MUST mutate ORM objects in a loop (not a Core ``DELETE`` / bulk
         ``UPDATE``): ``server_seq`` is stamped by the ``before_update`` mapper
@@ -173,8 +218,53 @@ class CheckListItemCRUD(
         Returns the number of items tombstoned.
         """
         tree = ItemTree(await self._list_live_items_in_position_order(checklist_id))
-        checked = [it for it in tree.items if it.state and it.state.checked]
+        items = tree.items if section_id is None else tree.section_items(section_id)
+        checked = [it for it in items if not is_heading(it) and it.state.checked]
         return await self._tombstone_items(tree, checked)
+
+    async def delete_section(
+        self, checklist_id: uuid.UUID, section_id: uuid.UUID
+    ) -> int:
+        """Soft-delete a heading together with every item of its section. Returns the
+        number of rows tombstoned, 0 when the heading is already gone."""
+        tree = ItemTree(await self._list_live_items_in_position_order(checklist_id))
+        heading = [it for it in tree.items if it.id == section_id and is_heading(it)]
+        return await self._tombstone_items(
+            tree, heading + tree.section_items(section_id)
+        )
+
+    async def set_item_kind(
+        self,
+        checklist_id: uuid.UUID,
+        item_id: uuid.UUID,
+        kind: str,
+        text: Optional[str] = None,
+    ) -> int:
+        """Turn an item into a heading or back, in one transaction with the levels of
+        the items below it (see ``ItemTree.outdented_by_kind``). A new heading loses
+        its tick. Repeating the call changes nothing.
+
+        ORM-object mutation (see ``delete_checked_items``). Returns 1 if the item was
+        changed, 0 if not or if it is gone.
+        """
+        tree = ItemTree(await self._list_live_items_in_position_order(checklist_id))
+        item = next((it for it in tree.items if it.id == item_id), None)
+        if item is None:
+            return 0
+        text_changed = text is not None and item.text != text
+        if text_changed:
+            item.text = text
+        if item.kind != kind:
+            self.stage_outdent([item, *tree.outdented_by_kind(item_id, kind)])
+            item.kind = kind
+            item.collapsed = False
+            item.state.checked = False
+            self.session.add(item.state)
+        elif not text_changed:
+            return 0
+        self.session.add(item)
+        await self.session.commit()
+        return 1
 
     async def delete_item(self, checklist_id: uuid.UUID, item_id: uuid.UUID) -> None:
         """Soft-delete one item. Its subitems stay and become normal items (issue
@@ -185,11 +275,11 @@ class CheckListItemCRUD(
     async def _tombstone_items(
         self, tree: ItemTree, items: Sequence[CheckListItem]
     ) -> int:
-        """Tombstone ``items`` and outdent the subitems they leave behind; one
+        """Tombstone ``items`` and outdent what they leave behind; one
         commit. ORM-object mutation, see ``delete_checked_items``."""
         if not items:
             return 0
-        self.stage_outdent(tree.orphaned_by({it.id for it in items}))
+        self.stage_outdent(tree.outdented_by({it.id for it in items}))
         now = naive_utc_now()
         for item in items:
             item.deleted_at = now
@@ -214,8 +304,19 @@ class CheckListItemCRUD(
         items flipped.
         """
         tree = ItemTree(await self._list_live_items_in_position_order(checklist_id))
+        return await self._flip_checked(tree.with_subitems(item_ids), checked)
+
+    async def set_section_checked(
+        self, checklist_id: uuid.UUID, section_id: uuid.UUID, checked: bool
+    ) -> int:
+        """Set the checked state of every item of one section. Does nothing when the
+        heading is gone."""
+        tree = ItemTree(await self._list_live_items_in_position_order(checklist_id))
+        return await self._flip_checked(tree.section_items(section_id), checked)
+
+    async def _flip_checked(self, items: Sequence[CheckListItem], checked: bool) -> int:
         flipped = 0
-        for item in tree.with_subitems(item_ids):
+        for item in items:
             if item.state.checked != checked:
                 item.state.checked = checked
                 self.session.add(item.state)
@@ -289,8 +390,8 @@ class CheckListItemCRUD(
 
     async def sort_items_by_name(self, checklist_id: uuid.UUID) -> int:
         """Bulk "sort by name": rewrite the positions of all live items (checked
-        and unchecked) so they read A to Z by ``item_sort_key``. Subitems stay with
-        their item and are sorted within it. Ties keep their current relative
+        and unchecked) so each section reads A to Z by ``item_sort_key``. Headings
+        keep their order. Subitems stay with their item and are sorted within it. Ties keep their current relative
         order. The new indices are ``1, 2, 3, ...`` so a client
         holding the whole card computes the very same values offline, and a later
         offline drag lands between the right neighbours on replay.
@@ -309,14 +410,18 @@ class CheckListItemCRUD(
 
         # Stable sorts: equal keys keep their (index, id) order.
         ordered: List[CheckListItem] = []
-        for group in sorted(tree.groups(), key=lambda group: sort_key(group[0])):
-            ordered.append(group[0])
-            ordered.extend(sorted(group[1:], key=sort_key))
+        for section in tree.sections():
+            if section and is_heading(section[0]):
+                ordered.append(section[0])
+                section = section[1:]
+            for group in sorted(tree.groups(section), key=lambda g: sort_key(g[0])):
+                ordered.append(group[0])
+                ordered.extend(sorted(group[1:], key=sort_key))
         changed = 0
         for rank, item in enumerate(ordered):
             new_index = float(rank + 1)
-            # The first item counts as level 0 even with a stored indentation; it
-            # may not be the first any more, so make its level explicit.
+            # The first item of a section counts as level 0 even with a stored
+            # indentation; it may not be the first any more, so make it explicit.
             level = tree.level(item.id)
             if (item.position.index, item.position.indentation) != (new_index, level):
                 item.position.index = new_index
@@ -331,8 +436,8 @@ class CheckListItemCRUD(
         """Bulk "remove duplicates": items whose text matches by
         ``normalize_item_text`` (the item-suggestion rule) count as duplicates.
         Per group the topmost unchecked copy stays, or the topmost copy when all
-        are checked; the others are tombstoned. Items with empty text are never
-        duplicates. Subitems of a removed item stay and become normal items.
+        are checked; the others are tombstoned. The whole card is compared, across
+        sections. Headings and items with empty text are never duplicates. Subitems of a removed item stay and become normal items.
 
         ORM-object soft delete, parent row only (see ``delete_checked_items``).
         Idempotent: a replay finds no duplicates left.
@@ -343,7 +448,7 @@ class CheckListItemCRUD(
         groups: Dict[str, List[CheckListItem]] = defaultdict(list)
         for item in tree.items:
             key = normalize_item_text(item.text)
-            if not key:
+            if not key or is_heading(item):
                 continue
             groups[key].append(item)
         to_delete: List[CheckListItem] = []
@@ -482,92 +587,78 @@ class CheckListItemCRUD(
     async def list_multiple_checklist_items(
         self,
         checklist_ids: List[uuid.UUID],
-        limit_per_checklist: Optional[PositiveInt] = 12,
+        limit_per_checklist: PositiveInt = 12,
         checked: Optional[bool] = None,
-    ) -> Dict[uuid.UUID, List[CheckListItem]]:
-        # Aliases
-        cli = aliased(CheckListItem)
-        state = aliased(CheckListItemState)
-        pos = aliased(CheckListItemPosition)
-        cl = aliased(CheckList)
+    ) -> Dict[uuid.UUID, CheckListPreview]:
+        """The board previews of several cards. Cards without items are left out.
 
-        # The index of the item each row belongs to if it is a subitem: the nearest
-        # level 0 item at or above it, else the first item of the card (which always
-        # counts as level 0, see item_tree.py).
-        group_index_expr: Column = func.coalesce(
-            over(
-                func.max(case((pos.indentation == 0, pos.index), else_=None)),
-                partition_by=cli.checklist_id,
-                order_by=pos.index,
-            ),
-            over(func.min(pos.index), partition_by=cli.checklist_id),
-        ).label("group_index")
-
-        # Build base query with joins
-        ordering_case = case(
-            (cl.checked_items_seperated == True, state.checked), else_=None
-        )
-        row_number_expr: Column = over(
-            func.row_number(),
-            partition_by=cli.checklist_id,
-            order_by=(ordering_case, pos.index),
-        ).label("row_number")
-
-        base_query = (
+        Which rows a preview shows depends on the item list rules (subitems, collapsed
+        sections), so only the few columns those rules read are loaded for every item,
+        ``preview_window`` picks, and just the picked items are loaded in full.
+        """
+        query = (
             select(
-                cli,
-                state,
-                pos,
-                cli.checklist_id,
-                row_number_expr,
-                group_index_expr,
+                CheckListItem.checklist_id,
+                CheckList.checked_items_seperated,
+                CheckListItem.id,
+                CheckListItem.kind,
+                CheckListItem.collapsed,
+                CheckListItemPosition.index,
+                CheckListItemPosition.indentation,
+                CheckListItemState.checked,
             )
-            .join(state, cli.id == state.checklist_item_id)
-            .join(pos, cli.id == pos.checklist_item_id)
-            .join(cl, cli.checklist_id == cl.id)
-            .where(col(cli.checklist_id).in_(checklist_ids))
-            .where(col(cli.deleted_at).is_(None))
+            .select_from(CheckListItem)
+            .join(CheckList, CheckList.id == CheckListItem.checklist_id)
+            .join(
+                CheckListItemPosition,
+                CheckListItemPosition.checklist_item_id == CheckListItem.id,
+            )
+            .join(
+                CheckListItemState,
+                CheckListItemState.checklist_item_id == CheckListItem.id,
+            )
+            .where(col(CheckListItem.checklist_id).in_(checklist_ids))
+            .where(col(CheckListItem.deleted_at).is_(None))
         )
+        separated: Dict[uuid.UUID, bool] = {}
+        rows: Dict[uuid.UUID, List[_PreviewRow]] = defaultdict(list)
+        for cl_id, is_separated, *columns in (await self.session.execute(query)).all():
+            separated[cl_id] = bool(is_separated)
+            rows[cl_id].append(_PreviewRow(*columns))
 
-        if checked is not None:
-            base_query = base_query.where(state.checked == checked)
-        # A CTE, because it is read twice below.
-        subquery = base_query.cte("preview")
-        in_window = subquery.c.row_number <= limit_per_checklist
-        if checked is None:
-            # With separated checked items, an open subitem of a checked item is in
-            # the window while its item may be far behind it. Ship the item along,
-            # or the client would attach the subitem to the wrong one.
-            window = subquery.alias("window_rows")
-            in_window = or_(
-                in_window,
-                select(window.c.id)
-                .where(window.c.row_number <= limit_per_checklist)
-                .where(window.c.indentation > 0)
-                .where(window.c.checklist_id == subquery.c.checklist_id)
-                .where(window.c.group_index == subquery.c.index)
-                .exists(),
+        picked: Dict[uuid.UUID, List[uuid.UUID]] = {}
+        result: Dict[uuid.UUID, CheckListPreview] = {}
+        for cl_id, card_rows in rows.items():
+            tree = ItemTree(card_rows)
+            window = preview_window(
+                tree, limit_per_checklist, separated[cl_id], checked
             )
-        query = select(subquery).where(in_window)
+            if not window:
+                continue
+            picked[cl_id] = [row.id for row in window]
+            result[cl_id] = preview = CheckListPreview(items=[])
+            for row in tree.items:
+                heading = tree.heading[row.id]
+                counts = [preview]
+                if heading is not None:
+                    counts.append(
+                        preview.sections.setdefault(heading.id, SectionCounts())
+                    )
+                if is_heading(row):
+                    continue
+                for count in counts:
+                    count.item_count += 1
+                    count.item_checked_count += int(row.checked)
 
-        result = await self.session.execute(query)
-        rows = result.mappings()
-        # log.debug(f"rows {rows}")
-
-        # Group by checklist_id
-        grouped: Dict[uuid.UUID, List[CheckListItem]] = defaultdict(list)
-        for row in rows:
-            # TODO: because we pack our query in a subquery, we lose the SQLModel ORM mapping.
-            # this hotfix works for now but we need to find a better solution, later
-
-            # log.debug(("row", row))
-
-            cli_res = CheckListItem.model_validate(row)
-            cli_res.state = CheckListItemState.model_validate(row)
-            cli_res.position = CheckListItemPosition.model_validate(row)
-            # log.debug(("CLI_RES", cli_res))
-            if cli_res.checklist_id not in grouped:
-                grouped[cli_res.checklist_id] = []
-            grouped[cli_res.checklist_id].append(cli_res)
-
-        return grouped
+        items: Dict[uuid.UUID, CheckListItem] = {}
+        ids = [item_id for card_ids in picked.values() for item_id in card_ids]
+        for start in range(0, len(ids), _ID_CHUNK):
+            chunk = await self.session.exec(
+                select(CheckListItem).where(
+                    col(CheckListItem.id).in_(ids[start : start + _ID_CHUNK])
+                )
+            )
+            items.update((item.id, item) for item in chunk.unique().all())
+        for cl_id, card_ids in picked.items():
+            result[cl_id].items = [items[i] for i in card_ids if i in items]
+        return result

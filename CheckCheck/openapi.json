@@ -2576,7 +2576,7 @@
           "Checklist"
         ],
         "summary": "Move Checked Items",
-        "description": "Move every currently checked item of a checklist into a new checklist owned by the caller. The new card's name gets a '(done)' suffix and it gets the note, color, view settings and the caller's own labels of the source; the items keep their order and checked state and are removed (tombstoned) from the source. A subitem that is separated from its item by the move becomes a normal item. Shares, public links and reminders are not copied. Requires 'edit' on the source (the same as deleting checked items). Idempotent when the body carries a client `id` for the new card: a replay returns the existing card and moves nothing again.",
+        "description": "Move every currently checked item of a checklist into a new checklist owned by the caller. The new card's name gets a '(done)' suffix and it gets the note, color, view settings and the caller's own labels of the source; the items keep their order and checked state and are removed (tombstoned) from the source. A subitem that is separated from its item by the move becomes a normal item. The headings of the affected sections are copied and stay in the source. Shares, public links and reminders are not copied. Requires 'edit' on the source (the same as deleting checked items). Idempotent when the body carries a client `id` for the new card: a replay returns the existing card and moves nothing again.",
         "operationId": "move_checked_items_api_checklist__checklist_id__items_move_checked_post",
         "security": [
           {
@@ -4093,7 +4093,7 @@
           "Checklist Public Share"
         ],
         "summary": "Update Public Checklist Item",
-        "description": "Edit an item's text on a publicly shared checklist (anonymous, edit).",
+        "description": "Edit an item on a publicly shared checklist (anonymous). 'collapsed' requires a check link, everything else an edit link.",
         "operationId": "update_public_checklist_item_api_public_checklist__token__item__checklist_item_id__patch",
         "parameters": [
           {
@@ -4503,6 +4503,431 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CheckListItemPositionsBulkUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkItemOpResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public/checklist/{token}/items/check-all": {
+      "post": {
+        "tags": [
+          "Checklist Public Share"
+        ],
+        "summary": "Check Public Section",
+        "description": "Check every item of one section on a publicly shared checklist (anonymous, check).",
+        "operationId": "check_public_section_api_public_checklist__token__items_check_all_post",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          },
+          {
+            "name": "share_grant",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Share Grant"
+            }
+          },
+          {
+            "name": "x-share-grant",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Share-Grant"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckListSectionRef"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkItemOpResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public/checklist/{token}/items/uncheck-all": {
+      "post": {
+        "tags": [
+          "Checklist Public Share"
+        ],
+        "summary": "Uncheck Public Section",
+        "description": "Uncheck every item of one section on a publicly shared checklist (anonymous, check).",
+        "operationId": "uncheck_public_section_api_public_checklist__token__items_uncheck_all_post",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          },
+          {
+            "name": "share_grant",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Share Grant"
+            }
+          },
+          {
+            "name": "x-share-grant",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Share-Grant"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckListSectionRef"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkItemOpResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public/checklist/{token}/items/delete-checked": {
+      "post": {
+        "tags": [
+          "Checklist Public Share"
+        ],
+        "summary": "Delete Public Checked Items",
+        "description": "Delete the checked items of one section on a publicly shared checklist (anonymous, edit).",
+        "operationId": "delete_public_checked_items_api_public_checklist__token__items_delete_checked_post",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          },
+          {
+            "name": "share_grant",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Share Grant"
+            }
+          },
+          {
+            "name": "x-share-grant",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Share-Grant"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckListSectionRef"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkItemOpResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public/checklist/{token}/items/delete-section": {
+      "post": {
+        "tags": [
+          "Checklist Public Share"
+        ],
+        "summary": "Delete Public Section",
+        "description": "Delete a heading together with all items of its section on a publicly shared checklist (anonymous, edit).",
+        "operationId": "delete_public_section_api_public_checklist__token__items_delete_section_post",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          },
+          {
+            "name": "share_grant",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Share Grant"
+            }
+          },
+          {
+            "name": "x-share-grant",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Share-Grant"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckListSectionRef"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkItemOpResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public/checklist/{token}/items/set-kind": {
+      "post": {
+        "tags": [
+          "Checklist Public Share"
+        ],
+        "summary": "Set Public Item Kind",
+        "description": "Turn an item into a heading or back on a publicly shared checklist (anonymous, edit).",
+        "operationId": "set_public_item_kind_api_public_checklist__token__items_set_kind_post",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          },
+          {
+            "name": "share_grant",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Share Grant"
+            }
+          },
+          {
+            "name": "x-share-grant",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Share-Grant"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckListItemSetKind"
               }
             }
           }
@@ -5202,7 +5627,7 @@
           "Checklist Items"
         ],
         "summary": "Update Checklist Item",
-        "description": "Update an existing item in a checklist.",
+        "description": "Update an existing item in a checklist. 'collapsed' requires 'check', everything else 'edit'.",
         "operationId": "update_checklist_item_api_checklist__checklist_id__item__checklist_item_id__patch",
         "security": [
           {
@@ -5329,7 +5754,7 @@
           "Checklist Items"
         ],
         "summary": "Delete Checked Items",
-        "description": "Soft-delete every currently-checked item of a checklist in a single operation. Unchecked subitems of a deleted item stay and become normal items. Requires 'edit'. Offline-safe (one outbox op); idempotent on replay (already-tombstoned items are skipped).",
+        "description": "Soft-delete every currently-checked item of a checklist in a single operation, or only those of one section. Headings stay. Unchecked subitems of a deleted item stay and become normal items. Requires 'edit'. Offline-safe (one outbox op); idempotent on replay (already-tombstoned items are skipped).",
         "operationId": "delete_checked_items_api_checklist__checklist_id__items_delete_checked_post",
         "security": [
           {
@@ -5348,6 +5773,141 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CheckListSectionRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Section"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkItemOpResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/checklist/{checklist_id}/items/delete-section": {
+      "post": {
+        "tags": [
+          "Checklist Items"
+        ],
+        "summary": "Delete Section",
+        "description": "Soft-delete a heading together with all items of its section, checked or not. To delete only the heading, delete it like an item: its items then join the section above. Requires 'edit'. Offline-safe (one outbox op); idempotent on replay.",
+        "operationId": "delete_section_api_checklist__checklist_id__items_delete_section_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "checklist_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Checklist Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckListSectionRef"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkItemOpResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/checklist/{checklist_id}/items/set-kind": {
+      "post": {
+        "tags": [
+          "Checklist Items"
+        ],
+        "summary": "Set Item Kind",
+        "description": "Turn an item into a heading or a heading into an item, optionally with a new text. A new heading loses its tick, and subitems right below it become normal items. Requires 'edit'. Offline-safe (one outbox op); idempotent on replay, an item that no longer exists is skipped.",
+        "operationId": "set_item_kind_api_checklist__checklist_id__items_set_kind_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "checklist_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Checklist Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckListItemSetKind"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -5378,7 +5938,7 @@
           "Checklist Items"
         ],
         "summary": "Remove Duplicate Items",
-        "description": "Soft-delete duplicate items of a checklist in a single operation. Items are duplicates when their text matches ignoring case and whitespace. Per group the topmost unchecked copy stays, otherwise the topmost copy. Subitems of a removed item become normal items. Requires 'edit'. Offline-safe (one outbox op); idempotent on replay.",
+        "description": "Soft-delete duplicate items of a checklist in a single operation. Items are duplicates when their text matches ignoring case and whitespace. Per group the topmost unchecked copy stays, otherwise the topmost copy. Sections are compared with each other, headings are ignored. Subitems of a removed item become normal items. Requires 'edit'. Offline-safe (one outbox op); idempotent on replay.",
         "operationId": "remove_duplicate_items_api_checklist__checklist_id__items_remove_duplicates_post",
         "security": [
           {
@@ -5427,7 +5987,7 @@
           "Checklist Items"
         ],
         "summary": "Sort Items By Name",
-        "description": "Sort all items of a checklist (checked and unchecked) A to Z once by rewriting their positions to 1, 2, 3, ... Subitems stay with their item and are sorted within it. Natural order, ignoring case, accents and whitespace; empty items go last. Manual reordering keeps working afterwards. Requires 'edit'. Offline-safe (one outbox op); idempotent on replay.",
+        "description": "Sort all items of a checklist (checked and unchecked) A to Z once by rewriting their positions to 1, 2, 3, ... Each section is sorted on its own and headings keep their order. Subitems stay with their item and are sorted within it. Natural order, ignoring case, accents and whitespace; empty items go last. Manual reordering keeps working afterwards. Requires 'edit'. Offline-safe (one outbox op); idempotent on replay.",
         "operationId": "sort_items_by_name_api_checklist__checklist_id__items_sort_by_name_post",
         "security": [
           {
@@ -5973,7 +6533,7 @@
           "Checklist Items State"
         ],
         "summary": "Set Checklist Item Checked State",
-        "description": "Set the chacked value for a specific checklist item",
+        "description": "Set the checked value for a specific checklist item. Has no effect on a heading.",
         "operationId": "set_checklist_item_checked_state_api_checklist__checklist_id__item__checklist_item_id__state_patch",
         "security": [
           {
@@ -6042,7 +6602,7 @@
           "Checklist Items State"
         ],
         "summary": "Uncheck All Items",
-        "description": "Uncheck every currently-checked item of a checklist in a single operation. Requires 'check'. Offline-safe (one outbox op) and trivially idempotent on replay.",
+        "description": "Uncheck every currently-checked item of a checklist in a single operation, or only those of one section. Requires 'check'. Offline-safe (one outbox op) and trivially idempotent on replay.",
         "operationId": "uncheck_all_items_api_checklist__checklist_id__items_uncheck_all_post",
         "security": [
           {
@@ -6061,6 +6621,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CheckListSectionRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Section"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -6091,7 +6668,7 @@
           "Checklist Items State"
         ],
         "summary": "Check All Items",
-        "description": "Check every currently-unchecked item of a checklist in a single operation. Requires 'check'. Offline-safe (one outbox op) and trivially idempotent on replay.",
+        "description": "Check every currently-unchecked item of a checklist in a single operation, or only those of one section. Requires 'check'. Offline-safe (one outbox op) and trivially idempotent on replay.",
         "operationId": "check_all_items_api_checklist__checklist_id__items_check_all_post",
         "security": [
           {
@@ -6110,6 +6687,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CheckListSectionRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Section"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -7655,6 +8249,22 @@
             ],
             "title": "Id"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "item",
+              "heading"
+            ],
+            "title": "Kind",
+            "description": "'heading' starts a section: every item below it, up to the next heading, belongs to it. A heading is never checked, never indented and never counted.",
+            "default": "item"
+          },
+          "collapsed": {
+            "type": "boolean",
+            "title": "Collapsed",
+            "description": "Heading only: whether the open items of its section are hidden. Shared by everyone on the card.",
+            "default": false
+          },
           "position": {
             "anyOf": [
               {
@@ -7902,6 +8512,22 @@
             "format": "uuid",
             "title": "Checklist Id"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "item",
+              "heading"
+            ],
+            "title": "Kind",
+            "description": "'heading' starts a section: every item below it, up to the next heading, belongs to it. A heading is never checked, never indented and never counted.",
+            "default": "item"
+          },
+          "collapsed": {
+            "type": "boolean",
+            "title": "Collapsed",
+            "description": "Heading only: whether the open items of its section are hidden. Shared by everyone on the card.",
+            "default": false
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time",
@@ -7923,6 +8549,44 @@
           "state"
         ],
         "title": "CheckListItemRead"
+      },
+      "CheckListItemSetKind": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Item Id",
+            "description": "The item to convert. Skipped if it no longer exists."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "item",
+              "heading"
+            ],
+            "title": "Kind",
+            "description": "'heading' starts a section: every item below it, up to the next heading, belongs to it. A heading is never checked, never indented and never counted."
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text",
+            "description": "New text, omit to keep the current one."
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_id",
+          "kind"
+        ],
+        "title": "CheckListItemSetKind",
+        "description": "Turn an item into a heading or back."
       },
       "CheckListItemStateApiCreate": {
         "properties": {
@@ -7978,6 +8642,12 @@
             ],
             "title": "Text",
             "description": "The display name of the list"
+          },
+          "collapsed": {
+            "type": "boolean",
+            "title": "Collapsed",
+            "description": "Heading only: whether the open items of its section are hidden. Shared by everyone on the card.",
+            "default": false
           }
         },
         "type": "object",
@@ -8271,6 +8941,22 @@
         "type": "object",
         "title": "CheckListPositionUpdate"
       },
+      "CheckListSectionRef": {
+        "properties": {
+          "section_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Section Id",
+            "description": "Id of the section's heading. If the heading no longer exists, nothing is changed."
+          }
+        },
+        "type": "object",
+        "required": [
+          "section_id"
+        ],
+        "title": "CheckListSectionRef",
+        "description": "Limits a bulk operation to one section of the card."
+      },
       "CheckListUpdate": {
         "properties": {
           "name": {
@@ -8357,7 +9043,19 @@
               "$ref": "#/components/schemas/CheckListItemRead"
             },
             "type": "array",
-            "title": "Items"
+            "title": "Items",
+            "description": "The first rows of the card, headings included. Can exceed the limit by the headings and items the shown rows belong to."
+          },
+          "sections": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SectionCountsRead"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "type": "object",
+            "title": "Sections",
+            "description": "Counts per section, by the id of its heading."
           },
           "item_count": {
             "type": "integer",
@@ -10140,6 +10838,23 @@
         "type": "object",
         "title": "ReminderUpdate",
         "description": "A partial update. A field that is absent keeps its stored value.\n\nThe card and the time zone are not in here on purpose: a reminder is about\none card for its whole life, and its zone is a snapshot taken at creation\n(plan decision 5) so that changing the account's zone later does not shift\nevery existing recurring reminder."
+      },
+      "SectionCountsRead": {
+        "properties": {
+          "item_count": {
+            "type": "integer",
+            "title": "Item Count",
+            "default": 0
+          },
+          "item_checked_count": {
+            "type": "integer",
+            "title": "Item Checked Count",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "SectionCountsRead",
+        "description": "Item counts of one section over all its items, loaded or not."
       },
       "SharePermission": {
         "type": "string",

@@ -46,11 +46,18 @@ from checkcheckserver.api.share_password import (
 from checkcheckserver.api.routes.routes_checklist_share import (
     require_public_links_enabled,
 )
-from checkcheckserver.api.routes.routes_checklist_item import BulkItemOpResult
+from checkcheckserver.api.routes.routes_checklist_item import (
+    BulkItemOpResult,
+    apply_delete_checked_items,
+    apply_delete_section,
+    apply_set_item_kind,
+    require_item_update_permission,
+)
 from checkcheckserver.api.routes.routes_checklist_item_pos import (
     apply_set_item_positions,
 )
 from checkcheckserver.api.routes.routes_checklist_item_state import (
+    apply_set_all_items_checked,
     apply_set_items_checked,
 )
 from checkcheckserver.api.share_ops import ensure_position
@@ -69,6 +76,8 @@ from checkcheckserver.model.checklist_item import (
     CheckListItemCreateAPI,
     CheckListItemCreate,
     CheckListItemUpdate,
+    CheckListItemSetKind,
+    CheckListSectionRef,
 )
 from checkcheckserver.model.checklist_item_position import (
     CheckListItemPositionsBulkUpdate,
@@ -423,7 +432,9 @@ async def list_public_checklist_items(
         pagination=pagination,
     )
     return PaginatedResponse(
-        total_count=await checklist_item_crud.count(checklist_id=checklist_id),
+        total_count=await checklist_item_crud.count(
+            checklist_id=checklist_id, include_headings=True
+        ),
         offset=pagination.offset,
         count=len(result_items),
         items=result_items,
@@ -433,12 +444,12 @@ async def list_public_checklist_items(
 @fast_api_checklist_public_router.patch(
     "/public/checklist/{token}/item/{checklist_item_id}/state",
     response_model=CheckListItemStateWithoutChecklistID,
-    dependencies=[Depends(verify_item_belongs_to_public_checklist)],
     description="Toggle an item's checked state on a publicly shared checklist (anonymous, check).",
 )
 async def set_public_checklist_item_state(
     val: CheckListItemStateUpdate,
     checklist_item_id: uuid.UUID,
+    item: CheckListItem = Depends(verify_item_belongs_to_public_checklist),
     checklist_access: UserChecklistAccess = Security(
         require_public_checklist_permission(ChecklistAccessLevel.check)
     ),
@@ -447,6 +458,9 @@ async def set_public_checklist_item_state(
     ),
     sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
 ) -> CheckListItemStateWithoutChecklistID:
+    if item.kind == "heading":
+        # See the authed twin.
+        return item.state
     result = await checklist_item_state_crud.update(
         update_obj=val, id_=checklist_item_id
     )
@@ -547,17 +561,21 @@ async def create_public_checklist_item(
     "/public/checklist/{token}/item/{checklist_item_id}",
     response_model=CheckListItemRead,
     dependencies=[Depends(verify_item_belongs_to_public_checklist)],
-    description="Edit an item's text on a publicly shared checklist (anonymous, edit).",
+    description=(
+        "Edit an item on a publicly shared checklist (anonymous). 'collapsed' "
+        "requires a check link, everything else an edit link."
+    ),
 )
 async def update_public_checklist_item(
     checklist_item_id: uuid.UUID,
     checklist_item_update: CheckListItemUpdate,
     checklist_access: UserChecklistAccess = Security(
-        require_public_checklist_permission(ChecklistAccessLevel.edit)
+        require_public_checklist_permission(ChecklistAccessLevel.check)
     ),
     checklist_item_crud: CheckListItemCRUD = Depends(CheckListItemCRUD.get_crud),
     sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
 ) -> CheckListItemRead:
+    require_item_update_permission(checklist_item_update, checklist_access)
     checklist_id = checklist_access.checklist.id
     db_item = await checklist_item_crud.update(
         checklist_item_update,
@@ -687,5 +705,126 @@ async def set_public_item_positions(
     sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
 ) -> BulkItemOpResult:
     return await apply_set_item_positions(
+        checklist_access.checklist.id, body, checklist_item_crud, sync_crud
+    )
+
+
+@fast_api_checklist_public_router.post(
+    "/public/checklist/{token}/items/check-all",
+    response_model=BulkItemOpResult,
+    description=(
+        "Check every item of one section on "
+        "a publicly shared checklist (anonymous, check)."
+    ),
+)
+async def check_public_section(
+    section: CheckListSectionRef,
+    checklist_access: UserChecklistAccess = Security(
+        require_public_checklist_permission(ChecklistAccessLevel.check)
+    ),
+    checklist_item_state_crud: CheckListItemStateCRUD = Depends(
+        CheckListItemStateCRUD.get_crud
+    ),
+    checklist_item_crud: CheckListItemCRUD = Depends(CheckListItemCRUD.get_crud),
+    sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
+) -> BulkItemOpResult:
+    return await apply_set_all_items_checked(
+        True,
+        checklist_access.checklist.id,
+        section,
+        checklist_item_state_crud,
+        checklist_item_crud,
+        sync_crud,
+    )
+
+
+@fast_api_checklist_public_router.post(
+    "/public/checklist/{token}/items/uncheck-all",
+    response_model=BulkItemOpResult,
+    description=(
+        "Uncheck every item of one section on "
+        "a publicly shared checklist (anonymous, check)."
+    ),
+)
+async def uncheck_public_section(
+    section: CheckListSectionRef,
+    checklist_access: UserChecklistAccess = Security(
+        require_public_checklist_permission(ChecklistAccessLevel.check)
+    ),
+    checklist_item_state_crud: CheckListItemStateCRUD = Depends(
+        CheckListItemStateCRUD.get_crud
+    ),
+    checklist_item_crud: CheckListItemCRUD = Depends(CheckListItemCRUD.get_crud),
+    sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
+) -> BulkItemOpResult:
+    return await apply_set_all_items_checked(
+        False,
+        checklist_access.checklist.id,
+        section,
+        checklist_item_state_crud,
+        checklist_item_crud,
+        sync_crud,
+    )
+
+
+@fast_api_checklist_public_router.post(
+    "/public/checklist/{token}/items/delete-checked",
+    response_model=BulkItemOpResult,
+    description=(
+        "Delete the checked items of one section on "
+        "a publicly shared checklist (anonymous, edit)."
+    ),
+)
+async def delete_public_checked_items(
+    section: CheckListSectionRef,
+    checklist_access: UserChecklistAccess = Security(
+        require_public_checklist_permission(ChecklistAccessLevel.edit)
+    ),
+    checklist_item_crud: CheckListItemCRUD = Depends(CheckListItemCRUD.get_crud),
+    sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
+) -> BulkItemOpResult:
+    return await apply_delete_checked_items(
+        checklist_access.checklist.id, section, checklist_item_crud, sync_crud
+    )
+
+
+@fast_api_checklist_public_router.post(
+    "/public/checklist/{token}/items/delete-section",
+    response_model=BulkItemOpResult,
+    description=(
+        "Delete a heading together with all items of its section on "
+        "a publicly shared checklist (anonymous, edit)."
+    ),
+)
+async def delete_public_section(
+    section: CheckListSectionRef,
+    checklist_access: UserChecklistAccess = Security(
+        require_public_checklist_permission(ChecklistAccessLevel.edit)
+    ),
+    checklist_item_crud: CheckListItemCRUD = Depends(CheckListItemCRUD.get_crud),
+    sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
+) -> BulkItemOpResult:
+    return await apply_delete_section(
+        checklist_access.checklist.id, section, checklist_item_crud, sync_crud
+    )
+
+
+@fast_api_checklist_public_router.post(
+    "/public/checklist/{token}/items/set-kind",
+    response_model=BulkItemOpResult,
+    description=(
+        "Turn an item into a heading or back on "
+        "a publicly shared checklist (anonymous, edit)."
+    ),
+)
+async def set_public_item_kind(
+    body: CheckListItemSetKind,
+    checklist_access: UserChecklistAccess = Security(
+        require_public_checklist_permission(ChecklistAccessLevel.edit)
+    ),
+    checklist_item_crud: CheckListItemCRUD = Depends(CheckListItemCRUD.get_crud),
+    sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
+) -> BulkItemOpResult:
+    return await apply_set_item_kind(
         checklist_access.checklist.id, body, checklist_item_crud, sync_crud
     )

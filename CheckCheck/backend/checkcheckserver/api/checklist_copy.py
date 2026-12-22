@@ -4,7 +4,8 @@ Shared by the two card actions that create a card from an existing one:
 
 * **Duplicate** (``POST /checklist/{id}/duplicate``): every item, all unchecked.
 * **Move checked items** (``POST /checklist/{id}/items/move-checked``): only the
-  checked items, which keep their state and are tombstoned in the source card.
+  checked items, which keep their state and are tombstoned in the source card, plus
+  copies of the headings of their sections (the originals stay).
 
 Both copy the card fields (name with a suffix, note, color, view settings) and the
 caller's own labels on the source card. Shares, public links and reminders are
@@ -39,7 +40,7 @@ from checkcheckserver.db.checklist import CheckListCRUD
 from checkcheckserver.db.checklist_position import CheckListPositionCRUD
 from checkcheckserver.db.checklist_label import ChecklistLabelCRUD
 from checkcheckserver.db.checklist_item import CheckListItemCRUD
-from checkcheckserver.item_tree import ItemTree
+from checkcheckserver.item_tree import ItemTree, is_heading
 from checkcheckserver.model.checklist import CheckList, CheckListCopyRequest
 from checkcheckserver.model.checklist_position import CheckListPosition
 from checkcheckserver.model.checklist_label import CheckListLabel
@@ -164,9 +165,9 @@ async def copy_checklist(
 
     ``keep_checked_state=False`` unchecks every copy (duplicate); ``True`` keeps
     each item's state (move). ``move_out_of`` (move) is the item tree of the whole
-    source card: the originals are soft-deleted in the same transaction, and a
+    source card: the original items are soft-deleted in the same transaction, and a
     subitem that is separated from its item, on either card, becomes a normal
-    item."""
+    item. Headings among ``source_items`` are copied (expanded) and stay."""
     session = checklist_crud.session
     item_ids = await _resolve_item_ids(request, source_items, checklist_item_crud)
     # The caller's own labels on the source (labels are per user; another
@@ -209,7 +210,13 @@ async def copy_checklist(
     for source_item in source_items:
         new_item_id = item_ids[source_item.id]
         session.add(
-            CheckListItem(id=new_item_id, checklist_id=card.id, text=source_item.text)
+            CheckListItem(
+                id=new_item_id,
+                checklist_id=card.id,
+                text=source_item.text,
+                kind=source_item.kind,
+                collapsed=source_item.collapsed and move_out_of is None,
+            )
         )
         session.add(
             CheckListItemPosition(
@@ -236,9 +243,12 @@ async def copy_checklist(
         # Tombstone the parent item rows only; their state/position children stay,
         # masked by the tombstone (hard-deleting a child in this session would trip
         # the cascade crash, see the tombstone notes in docs/development.md).
-        checklist_item_crud.stage_outdent(move_out_of.orphaned_by(set(item_ids)))
+        moved_items = [it for it in source_items if not is_heading(it)]
+        checklist_item_crud.stage_outdent(
+            move_out_of.outdented_by({it.id for it in moved_items})
+        )
         now = naive_utc_now()
-        for source_item in source_items:
+        for source_item in moved_items:
             source_item.deleted_at = now
             session.add(source_item)
     await session.commit()
