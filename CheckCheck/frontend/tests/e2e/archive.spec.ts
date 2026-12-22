@@ -198,39 +198,49 @@ test.describe("archive & permanent delete", () => {
         ms
       );
 
-    const archive = async (key: string) => {
+    /** No ghost on screen and no card in flight, so nothing leaks into the next watch. */
+    const atRest = () =>
+      expect
+        .poll(
+          () =>
+            page.evaluate(
+              () =>
+                document.querySelectorAll("[data-card-leaving]").length +
+                [...document.querySelectorAll<HTMLElement>("li[data-card-id]")].filter((el) =>
+                  el.getAnimations().some((a) => a.id === "card-flip")
+                ).length
+            ),
+          { timeout: 5_000 }
+        )
+        .toBe(0);
+
+    /** Archive a card; the watch covers the click, not the opening of the editor before it. */
+    const archiveWatched = async (key: string) => {
       const dialog = await openCard(page, `Leave-${key}-${tag}`);
+      const seen = watchMotion(2_000);
       await dialog.locator("[data-testid=card-archive]").click();
       await expect(page.getByText(`Leave-${key}-${tag}`, { exact: true })).not.toBeVisible({ timeout: 5_000 });
+      const played = await seen;
+      await atRest();
+      return played;
     };
 
     // Reduced motion: instant.
-    let seen = watchMotion(1_500);
-    await archive("X");
-    expect(await seen).toEqual({ animated: [], ghosts: 0 });
+    expect(await archiveWatched("X")).toEqual({ animated: [], ghosts: 0 });
 
     // Motion allowed: Y fades out, B slides into its slot.
     await page.emulateMedia({ reducedMotion: "no-preference" });
-    seen = watchMotion(1_500);
-    await archive("Y");
-    const played = await seen;
+    const played = await archiveWatched("Y");
     expect(played.ghosts).toBe(1);
     expect(played.animated).toContain(ids.B);
 
     // Removed elsewhere: no animation.
-    seen = watchMotion(3_000);
+    const seen = watchMotion(3_000);
     await apiDelete(page, `/api/checklist/${ids.A}`);
     await expect(page.getByText(`Leave-A-${tag}`, { exact: true })).not.toBeVisible({ timeout: 5_000 });
     expect(await seen).toEqual({ animated: [], ghosts: 0 });
 
-    // At rest: no ghost left behind, no flip running.
-    expect(await page.locator("[data-card-leaving]").count()).toBe(0);
-    const running = await page.evaluate(
-      () =>
-        [...document.querySelectorAll<HTMLElement>("li[data-card-id]")].filter((el) =>
-          el.getAnimations().some((a) => a.id === "card-flip")
-        ).length
-    );
-    expect(running).toBe(0);
+    // No ghost left behind, no flip running.
+    await atRest();
   });
 });
