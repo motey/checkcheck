@@ -113,6 +113,10 @@ const [ItemsView, draggableItems] = useDragAndDrop(checklistItems, {
   // tends to claim as a scroll instead — so no sort ever fires. Requiring a
   // press-and-hold to arm lets a normal touch still scroll the item list.
   // Desktop native mouse drag is unaffected.
+  // Pressing a handle takes the focus from the field or button that had it. FormKit's
+  // blur handler then makes the pressed row undraggable again (it assumes a list
+  // without handles), and the drag never starts. pointerdown has set all it needs.
+  handleNodeBlur: () => {},
   longPress: true,
   longPressDuration: 250,
   longPressClass: "list-item-longpress",
