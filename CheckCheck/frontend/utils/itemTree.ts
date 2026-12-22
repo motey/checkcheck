@@ -175,6 +175,24 @@ export function itemRows<T extends TreeItem>(
   }));
 }
 
+/**
+ * How many more items a cut off list has ("+ N items"). Items in a shown collapsed
+ * section are not among them, its heading already says how many there are.
+ */
+export function hiddenItemCount<T extends TreeItem>(
+  rows: readonly ItemRow<T>[],
+  total: number,
+  counts: Record<string, SectionCounts>,
+  checked: boolean | null = null
+): number {
+  let hidden = total;
+  for (const { item } of rows) {
+    if (!isHeading(item)) hidden--;
+    else if (item.collapsed) hidden -= (counts[item.id]?.total ?? 0) - (checked === false ? counts[item.id]?.checked ?? 0 : 0);
+  }
+  return hidden;
+}
+
 // ── Which writes an action needs ─────────────────────────────────────────────
 
 /** End (exclusive) of the group that the node at `at` belongs to. */

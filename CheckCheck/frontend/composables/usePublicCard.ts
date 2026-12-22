@@ -1,11 +1,16 @@
 import { useDebounceFn } from "@vueuse/core";
 import {
+  headingAt,
+  isHeading,
   itemGroup,
   planAddAfter,
+  planAddFirst,
   planDrop,
   planIndent,
   planOrphans,
   planOutdent,
+  sectionCounts,
+  type ItemKind,
   type ItemRow,
   type PositionWrite,
 } from "@/utils/itemTree";
@@ -35,6 +40,9 @@ import {
 // the initial load drops us into the passphrase branch. Unlocking yields a
 // short-lived `grant` (NEVER the passphrase) that we replay on every subsequent
 // public call via `?share_grant=` and persist in sessionStorage keyed by token.
+
+/** The bulk actions of one section, named like their endpoints. */
+export type PublicSectionAction = "check-all" | "uncheck-all" | "delete-checked" | "delete-section";
 
 export type PublicCardStatus = "loading" | "ready" | "locked" | "gone";
 
@@ -99,14 +107,11 @@ export function usePublicCard(token: string) {
   const canCheck = computed(() => can(card.value, "check"));
   const canEdit = computed(() => can(card.value, "edit"));
 
-  // The card's "separate checked items" layout needs the two halves separately,
-  // in the same order the authed store puts them in.
-  const uncheckedItems = computed(() =>
-    items.value.filter((i) => !i.state.checked).sort(compareByPositionThenId)
-  );
   const checkedItems = computed(() =>
     items.value.filter((i) => i.state.checked).sort(compareByPositionThenId)
   );
+  /** Item counts per heading id. */
+  const counts = computed(() => sectionCounts(items.value));
 
   // Whether the checked section is folded away. Seeded from the card on load, or
   // from this visitor's own session when they have toggled it here before.
@@ -298,18 +303,29 @@ export function usePublicCard(token: string) {
 
   /**
    * Append an item, or (when `afterItem` is given, i.e. Enter was pressed on a row)
-   * insert one right below it, as a subitem where the authed editor does. Returns the created item so the caller can move focus
-   * into it, mirroring the authed editor's add-below flow.
+   * insert one right below it, as a subitem where the authed editor does. Below a
+   * heading it becomes the first item of the section. Returns the created item so the
+   * caller can move focus into it, mirroring the authed editor's add-below flow.
    */
   async function addItem(
-    afterItem?: CheckListItemType
+    afterItem?: CheckListItemType,
+    kind: ItemKind = "item"
   ): Promise<CheckListItemType | null> {
     if (!canEdit.value) return null;
-    let body: CheckListItemCreateType = {} as CheckListItemCreateType;
-    if (afterItem) {
+    let body: CheckListItemCreateType = { kind } as CheckListItemCreateType;
+    if (afterItem && isHeading(afterItem)) {
+      const first = planAddFirst(items.value, afterItem.id);
+      if (first) {
+        await applyPositions(first.writes);
+        body = { position: first.position } as CheckListItemCreateType;
+      }
+    } else if (afterItem) {
       const position = planAddAfter(items.value, afterItem.id);
       if (position) body = { position } as CheckListItemCreateType;
     }
+    // As in the app: the new item would be invisible in a collapsed section.
+    const heading = kind === "item" ? headingAt(items.value, body.position?.index ?? undefined) : null;
+    if (heading?.collapsed) await setSectionCollapsed(heading, false);
     try {
       const res = await $checkapi("/api/public/checklist/{token}/item", {
         method: "post",
@@ -380,6 +396,54 @@ export function usePublicCard(token: string) {
     return applyPositions(planOutdent(items.value, item.id));
   }
 
+  /** Fold or unfold a section, for everybody on the card (needs a check link). */
+  async function setSectionCollapsed(heading: CheckListItemType, collapsed: boolean): Promise<void> {
+    if (!canCheck.value) return;
+    try {
+      const res = await $checkapi("/api/public/checklist/{token}/item/{checklist_item_id}", {
+        method: "patch",
+        path: { token, checklist_item_id: heading.id },
+        query: withGrant(),
+        body: { collapsed } as CheckListItemUpdateType,
+      });
+      const idx = items.value.findIndex((i) => i.id === heading.id);
+      if (idx !== -1) items.value.splice(idx, 1, res);
+    } catch (err) {
+      console.error("public setSectionCollapsed failed", err);
+    }
+  }
+
+  /** Turn an item into a heading or back. The levels of the items below follow. */
+  async function setKind(item: CheckListItemType, kind: ItemKind, text?: string): Promise<void> {
+    if (!canEdit.value) return;
+    try {
+      await $checkapi("/api/public/checklist/{token}/items/set-kind", {
+        method: "post",
+        path: { token },
+        query: withGrant(),
+        body: { item_id: item.id, kind, ...(text === undefined ? {} : { text }) },
+      });
+      await fetchItems();
+    } catch (err) {
+      console.error("public setKind failed", err);
+    }
+  }
+
+  async function sectionAction(heading: CheckListItemType, action: PublicSectionAction): Promise<void> {
+    if (!canEdit.value) return;
+    try {
+      await $checkapi(`/api/public/checklist/{token}/items/${action}`, {
+        method: "post",
+        path: { token },
+        query: withGrant(),
+        body: { section_id: heading.id },
+      });
+      await fetchItems();
+    } catch (err) {
+      console.error("public sectionAction failed", err);
+    }
+  }
+
   async function deleteItem(item: CheckListItemType): Promise<void> {
     if (!canEdit.value) return;
     try {
@@ -388,7 +452,7 @@ export function usePublicCard(token: string) {
         path: { token, checklist_item_id: item.id },
         query: withGrant(),
       });
-      // The server turned the subitems of the deleted item into normal items.
+      // The server outdented what the deleted item or heading left behind.
       const orphans = new Set(planOrphans(items.value, new Set([item.id])).map((w) => w.id));
       for (const i of items.value) if (orphans.has(i.id)) i.position = { ...i.position, indentation: 0 };
       items.value = items.value.filter((i) => i.id !== item.id);
@@ -482,8 +546,8 @@ export function usePublicCard(token: string) {
   return {
     card,
     items,
-    uncheckedItems,
     checkedItems,
+    counts,
     collapsed,
     status,
     unlockError,
@@ -502,6 +566,9 @@ export function usePublicCard(token: string) {
     reorderItems,
     indentItem,
     outdentItem,
+    setKind,
+    setSectionCollapsed,
+    sectionAction,
     join,
     disconnectSync,
   };

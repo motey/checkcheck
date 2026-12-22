@@ -2,7 +2,12 @@
   <div class="scroll-mb-16">
   <!-- scroll-mb-16: a focused row (plus its suggestion list) keeps some air
        above the on-screen keyboard when it is scrolled into view. -->
-  <div class="checklist-item-row group/row flex items-start gap-1.5 py-0.5" :class="{ 'pl-6': level === 1 }" data-testid="item-row" :data-level="level" @mouseover="hover = true" @mouseleave="hover = false">
+  <div
+    class="checklist-item-row group/row flex items-start gap-1.5 py-0.5"
+    :class="{ 'pl-6': level === 1, 'heading-row mt-2 font-semibold': heading, 'opacity-60': allDone }"
+    :data-testid="heading ? 'heading-row' : 'item-row'"
+    :data-level="level"
+    @mouseover="hover = true" @mouseleave="hover = false">
     <span
       v-if="showHandle"
       :class="{ nonActive: !hover }"
@@ -12,7 +17,25 @@
     >
       <UIcon name="i-lucide-grip-vertical" class="w-6 h-6 sm:w-5 sm:h-5 cursor-row-resize" />
     </span>
-    <div class="flex-none flex items-center self-stretch min-h-5 sm:min-h-6" :title="canCheck ? undefined : 'View only'">
+    <button
+      v-if="heading && canCheck"
+      type="button"
+      data-testid="section-toggle"
+      class="section-toggle flex-none flex items-center self-center rounded-sm cursor-pointer opacity-70 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+      :title="item.collapsed ? 'Expand section' : 'Collapse section'"
+      :aria-label="item.collapsed ? 'Expand section' : 'Collapse section'"
+      :aria-expanded="!item.collapsed"
+      @click.stop="emit('set-collapsed', !item.collapsed)"
+    >
+      <UIcon :name="item.collapsed ? 'i-lucide-chevron-right' : 'i-lucide-chevron-down'" class="w-5 h-5" />
+    </button>
+    <!-- Collapsing is shared, so it needs "check". Without it the state is only shown. -->
+    <UIcon
+      v-else-if="heading && item.collapsed"
+      name="i-lucide-chevron-right"
+      class="flex-none self-center w-5 h-5 opacity-50"
+    />
+    <div v-if="!heading" class="flex-none flex items-center self-stretch min-h-5 sm:min-h-6" :title="canCheck ? undefined : 'View only'">
       <UCheckbox v-model="item.state.checked" :disabled="!canCheck" @click.stop="onToggle()" :size="isMobile ? 'sm' : 'md'" />
     </div>
     <!-- Rendered (Markdown) view. Shown on the board, and inside the open card
@@ -33,7 +56,8 @@
           ? 'cursor-text rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary'
           : '',
       ]"
-      :role="editMode && canEdit ? 'textbox' : undefined"
+      :role="editMode && canEdit ? 'textbox' : heading ? 'heading' : undefined"
+      :aria-level="heading && !(editMode && canEdit) ? 3 : undefined"
       :tabindex="editMode && canEdit ? 0 : undefined"
       data-testid="item-text-rendered"
       @click="onItemTextClick"
@@ -41,12 +65,12 @@
       @keydown.space.prevent="enterEdit()"
     >
       <span v-if="localText" v-html="renderMarkdownInline(localText, { search: searchQuery })" />
-      <span v-else-if="editMode" class="text-dimmed">Enter some text...</span>
+      <span v-else-if="editMode" class="text-dimmed">{{ placeholder }}</span>
     </div>
 
     <UTextarea
       ref="textareaComp"
-      placeholder="Enter some text..."
+      :placeholder="placeholder"
       v-model="localText"
       v-if="editMode && editingText && canEdit"
       variant="none"
@@ -62,20 +86,47 @@
       @keydown.enter="onEnter"
       @keydown.delete="onBackspace"
     />
+    <template v-if="heading">
+      <span
+        v-if="allDone"
+        data-testid="section-done"
+        class="flex-none self-center flex items-center gap-1 text-xs font-normal"
+      >
+        <UIcon name="i-lucide-check-check" class="w-4 h-4" />All done
+      </span>
+      <span
+        v-else-if="item.collapsed && counts"
+        data-testid="section-open-count"
+        class="flex-none self-center text-xs font-normal opacity-70"
+      >
+        {{ openCount }} {{ openCount === 1 ? "item" : "items" }}
+      </span>
+      <button
+        v-if="editMode && canEdit"
+        type="button"
+        data-testid="section-add-item"
+        class="flex-none self-center flex items-center rounded-sm cursor-pointer opacity-70 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+        title="Add item to this section"
+        aria-label="Add item to this section"
+        @click.stop="emit('add-after')"
+      >
+        <UIcon name="i-lucide-plus" class="w-5 h-5" />
+      </button>
+    </template>
     <UDropdownMenu v-if="editMode && canEdit" :items="menuItems" :content="{ align: 'end' }">
       <button
         type="button"
         data-testid="item-menu"
         class="item-menu flex-none self-center flex items-center rounded-sm opacity-0 group-hover/row:opacity-60 hover:opacity-100 focus-visible:opacity-100 data-[state=open]:opacity-100 transition-opacity cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-        title="Item options"
-        aria-label="Item options"
+        :title="heading ? 'Section options' : 'Item options'"
+        :aria-label="heading ? 'Section options' : 'Item options'"
         @click.stop
       >
         <UIcon name="i-lucide-ellipsis-vertical" class="w-5 h-5" />
       </button>
     </UDropdownMenu>
     <button
-      v-if="editMode && canEdit"
+      v-if="editMode && canEdit && !heading"
       type="button"
       data-testid="delete-item"
       :class="{ nonActive: !hover }"
@@ -90,12 +141,19 @@
          uncheck-suggestion list) renders here, inside the row's own wrapper so it
          stays visually attached to the item it belongs to. -->
     <slot name="below" />
+    <CardPartsSectionConfirm
+      v-if="confirmAction && counts"
+      v-model:open="confirmOpen"
+      :action="confirmAction"
+      :counts="counts"
+      @confirm="emit(confirmAction)"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
-// The card's item row, shared by the authed card and the `/p/<token>` public
-// viewer (issue #11). Purely presentational: props in, events out. It knows
+// The card's row for an item or a heading, shared by the authed card and the
+// `/p/<token>` public viewer (issue #11). Purely presentational: props in, events out. It knows
 // nothing about Pinia, the outbox or the editGuard: the *surface* that renders it
 // owns those. Everything here is layout, Markdown rendering and keyboard
 // behaviour, so both surfaces get an item row that looks and types the same.
@@ -104,11 +162,15 @@
 // the same 500ms / 3000ms maxWait, but around their own write path (store +
 // outbox vs. an anonymous PATCH), so the debounce belongs to neither and stays in
 // each adapter. This component emits `update:text` on every keystroke.
+//
+// A heading is the same component on purpose: typing "# " turns the item being edited
+// into a heading, and the field has to keep the focus.
 import { ref } from "vue";
 import { useMediaQuery } from "@vueuse/core";
 import type { PropType } from "vue";
 import { renderMarkdownInline } from "@/utils/markdown";
-import type { ItemLevel } from "@/utils/itemTree";
+import { isHeading, type ItemKind, type ItemLevel, type SectionCounts } from "@/utils/itemTree";
+import type { SectionConfirmAction } from "@/components/CardParts/SectionConfirm.vue";
 
 const props = defineProps({
   item: { type: Object as PropType<CheckListItemType>, required: true },
@@ -117,6 +179,8 @@ const props = defineProps({
   // 1 = subitem, shown indented. See utils/itemTree.ts.
   level: { type: Number as PropType<ItemLevel>, default: 0 },
   canIndent: { type: Boolean, default: false },
+  // Headings only: the items of the section, loaded or not.
+  counts: { type: Object as PropType<SectionCounts>, default: undefined },
   // The open card (editable rows, drag handles, delete buttons) vs. a board
   // preview (rendered text only, clamped).
   editMode: { type: Boolean, default: false },
@@ -132,12 +196,24 @@ const emit = defineEmits<{
   toggle: [];
   "update:text": [string];
   delete: [focusPrev: boolean];
+  /** Enter: a new item below this one, or the first of the section for a heading. */
   "add-after": [];
+  "set-kind": [kind: ItemKind, text?: string];
+  "set-collapsed": [boolean];
+  /** The bulk actions of a heading's section. */
+  "check-section": [checked: boolean];
+  "delete-checked": [];
+  "delete-section": [];
   indent: [];
   outdent: [];
   focus: [];
   blur: [];
 }>();
+
+const heading = computed(() => isHeading(props.item));
+const openCount = computed(() => (props.counts ? props.counts.total - props.counts.checked : 0));
+const allDone = computed(() => heading.value && !!props.counts?.total && openCount.value === 0);
+const placeholder = computed(() => (heading.value ? "Heading" : "Enter some text..."));
 
 const hover = ref(false);
 const textFocused = ref(false);
@@ -213,7 +289,50 @@ function onEnter(e: KeyboardEvent) {
   emit("add-after");
 }
 
-const menuItems = computed(() => [
+const confirmAction = ref<SectionConfirmAction | null>(null);
+const confirmOpen = ref(false);
+function askSection(action: SectionConfirmAction) {
+  confirmAction.value = action;
+  confirmOpen.value = true;
+}
+
+const menuItems = computed(() => (heading.value ? headingMenuItems.value : itemMenuItems.value));
+
+const headingMenuItems = computed(() => [
+  [
+    {
+      label: "Check all in section",
+      icon: "i-lucide-check-check",
+      disabled: openCount.value === 0,
+      onSelect: () => emit("check-section", true),
+    },
+    {
+      label: "Uncheck all in section",
+      icon: "i-lucide-list-x",
+      disabled: !props.counts?.checked,
+      onSelect: () => emit("check-section", false),
+    },
+    {
+      label: "Delete checked in section",
+      icon: "i-lucide-trash-2",
+      color: "error" as const,
+      disabled: !props.counts?.checked,
+      onSelect: () => askSection("delete-checked"),
+    },
+  ],
+  [
+    { label: "Turn into item", icon: "i-lucide-square-check", onSelect: () => emit("set-kind", "item") },
+    { label: "Remove heading only", icon: "i-lucide-heading", onSelect: () => emit("delete", false) },
+    {
+      label: "Delete heading and items",
+      icon: "i-lucide-trash-2",
+      color: "error" as const,
+      onSelect: () => askSection("delete-section"),
+    },
+  ],
+]);
+
+const itemMenuItems = computed(() => [
   props.level === 1
     ? { label: "Outdent", icon: "i-lucide-indent-decrease", onSelect: () => emit("outdent") }
     : {
@@ -222,8 +341,10 @@ const menuItems = computed(() => [
         disabled: !props.canIndent,
         onSelect: () => emit("indent"),
       },
+  { label: "Turn into heading", icon: "i-lucide-heading", onSelect: () => emit("set-kind", "heading") },
 ]);
 
+// Backspace in an empty heading turns it into an item.
 // Backspace on an already-empty subitem first turns it into a normal item; on an
 // already-empty normal item it deletes it (Keep-style) and moves focus
 // up to the previous item. Fires on keydown before the value changes, so an
@@ -232,7 +353,8 @@ function onBackspace(e: KeyboardEvent) {
   if (!props.canEdit || e.isComposing) return;
   if (localText.value.length > 0) return;
   e.preventDefault();
-  if (props.level === 1) emit("outdent");
+  if (heading.value) emit("set-kind", "item");
+  else if (props.level === 1) emit("outdent");
   else emit("delete", true);
 }
 
@@ -263,7 +385,20 @@ watch(
   }
 );
 
-watch(localText, (t) => emit("update:text", t));
+// Typing "# " at the start of an item turns it into a heading, as in Markdown.
+const HEADING_SHORTCUT = /^# /;
+
+watch(localText, (t) => {
+  if (textFocused.value && props.canEdit && !heading.value && HEADING_SHORTCUT.test(t)) {
+    const text = t.replace(HEADING_SHORTCUT, "");
+    emit("set-kind", "heading", text);
+    // Comes back here and is emitted as a normal text update, which replaces the "#"
+    // an adapter may still have waiting in its debounce.
+    localText.value = text;
+    return;
+  }
+  emit("update:text", t);
+});
 </script>
 
 <style scoped>
