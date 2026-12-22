@@ -404,7 +404,8 @@ def test_move_checked_moves_checked_items_in_order():
     moved = _items(done["id"])
     assert [i["text"] for i in moved] == ["milk", "eggs"]
     assert all(i["state"]["checked"] is True for i in moved)
-    assert [i["position"]["indentation"] for i in moved] == [0, 1]
+    # "eggs" was a subitem of "bread", which stays behind: a normal item now.
+    assert [i["position"]["indentation"] for i in moved] == [0, 0]
 
     # Only the unchecked item stays in the source; the moved originals are
     # tombstoned (410), not hard-deleted, so the removal syncs.

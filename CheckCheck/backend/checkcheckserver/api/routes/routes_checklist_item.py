@@ -403,7 +403,7 @@ async def update_checklist_item(
 
 @fast_api_checklist_item_router.delete(
     "/checklist/{checklist_id}/item/{checklist_item_id}",
-    description=f"Delete an existing item from a checklist.",
+    description="Delete an existing item from a checklist. Its subitems stay and become normal items.",
     response_model=bool,
 )
 async def delete_checklist_item(
@@ -438,7 +438,10 @@ async def delete_checklist_item(
     # Soft delete (WI-2): tombstone the item so the removal reaches offline
     # clients and cannot be resurrected by a stale edit. State/position children
     # are left in place, masked by this tombstone.
-    await checklist_item_crud.soft_delete(id_=checklist_item_id)
+    # Its subitems stay and become normal items.
+    await checklist_item_crud.delete_item(
+        checklist_id=checklist_id, item_id=checklist_item_id
+    )
     await sync_crud.create(SyncNotification(
         cl_id=checklist_id, cli_id=checklist_item_id, upd_prop="item_deleted"
     ))
@@ -450,7 +453,8 @@ async def delete_checklist_item(
     response_model=BulkItemOpResult,
     description=(
         "Soft-delete every currently-checked item of a checklist in a single "
-        "operation. Requires 'edit'. Offline-safe (one outbox op); idempotent on "
+        "operation. Unchecked subitems of a deleted item stay and become normal "
+        "items. Requires 'edit'. Offline-safe (one outbox op); idempotent on "
         "replay (already-tombstoned items are skipped)."
     ),
 )
@@ -482,6 +486,7 @@ async def delete_checked_items(
         "Soft-delete duplicate items of a checklist in a single operation. Items "
         "are duplicates when their text matches ignoring case and whitespace. Per "
         "group the topmost unchecked copy stays, otherwise the topmost copy. "
+        "Subitems of a removed item become normal items. "
         "Requires 'edit'. Offline-safe (one outbox op); idempotent on replay."
     ),
 )
@@ -509,7 +514,8 @@ async def remove_duplicate_items(
     response_model=BulkItemOpResult,
     description=(
         "Sort all items of a checklist (checked and unchecked) A to Z once by "
-        "rewriting their positions to 1, 2, 3, ... Natural order, ignoring case, "
+        "rewriting their positions to 1, 2, 3, ... Subitems stay with their item "
+        "and are sorted within it. Natural order, ignoring case, "
         "accents and whitespace; empty items go last. Manual reordering keeps "
         "working afterwards. Requires 'edit'. Offline-safe (one outbox op); "
         "idempotent on replay."

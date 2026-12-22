@@ -66,8 +66,8 @@ def test_item_position_patch():
     result2 = req(
         f"api/checklist/{cl_id}/item/{item_id}/position",
         "patch",
-        b={"indentation": 2},
+        b={"indentation": 1},
     )
-    assert result2["indentation"] == 2
+    assert result2["indentation"] == 1
 
     req(f"api/checklist/{cl_id}", "delete")

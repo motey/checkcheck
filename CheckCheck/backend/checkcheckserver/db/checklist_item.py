@@ -55,7 +55,10 @@ from checkcheckserver.model.checklist_item import (
     CheckListItemUpdate,
 )
 from checkcheckserver.model.checklist_item_state import CheckListItemState
-from checkcheckserver.model.checklist_item_position import CheckListItemPosition
+from checkcheckserver.model.checklist_item_position import (
+    CheckListItemPosition,
+    CheckListItemPositionBulkEntry,
+)
 
 from checkcheckserver.model.checklist import CheckList
 from checkcheckserver.model.checklist_position import CheckListPosition
@@ -63,6 +66,7 @@ from checkcheckserver.model.checklist_position import CheckListPosition
 from checkcheckserver.db._base_crud import create_crud_base
 from checkcheckserver.model._base_model import naive_utc_now
 from checkcheckserver.item_text import item_sort_key, normalize_item_text
+from checkcheckserver.item_tree import ItemTree
 from checkcheckserver.api.paginator import QueryParamsInterface
 
 
@@ -164,27 +168,101 @@ class CheckListItemCRUD(
         excluded by the ``deleted_at IS NULL`` filter, so a replay only tombstones
         whatever is checked *now*.
 
+        Unchecked subitems of a deleted item stay and become normal items.
+
         Returns the number of items tombstoned.
         """
-        query = (
-            select(CheckListItem)
-            .join(
-                CheckListItemState,
-                CheckListItemState.checklist_item_id == CheckListItem.id,
-            )
-            .where(CheckListItem.checklist_id == checklist_id)
-            .where(col(CheckListItem.deleted_at).is_(None))
-            .where(CheckListItemState.checked == True)  # noqa: E712
-        )
-        result = await self.session.exec(query)
-        items = result.unique().all()
+        tree = ItemTree(await self._list_live_items_in_position_order(checklist_id))
+        checked = [it for it in tree.items if it.state and it.state.checked]
+        return await self._tombstone_items(tree, checked)
+
+    async def delete_item(self, checklist_id: uuid.UUID, item_id: uuid.UUID) -> None:
+        """Soft-delete one item. Its subitems stay and become normal items (issue
+        #48), in the same transaction. A no-op for an item that is already gone."""
+        tree = ItemTree(await self._list_live_items_in_position_order(checklist_id))
+        await self._tombstone_items(tree, [it for it in tree.items if it.id == item_id])
+
+    async def _tombstone_items(
+        self, tree: ItemTree, items: Sequence[CheckListItem]
+    ) -> int:
+        """Tombstone ``items`` and outdent the subitems they leave behind; one
+        commit. ORM-object mutation, see ``delete_checked_items``."""
+        if not items:
+            return 0
+        self.stage_outdent(tree.orphaned_by({it.id for it in items}))
         now = naive_utc_now()
         for item in items:
             item.deleted_at = now
             self.session.add(item)
-        if items:
-            await self.session.commit()
+        await self.session.commit()
         return len(items)
+
+    def stage_outdent(self, items: Sequence[CheckListItem]) -> None:
+        """Turn subitems into normal items; staged only, the caller commits."""
+        for item in items:
+            item.position.indentation = 0
+            self.session.add(item.position)
+
+    async def set_items_checked(
+        self, checklist_id: uuid.UUID, item_ids: Sequence[uuid.UUID], checked: bool
+    ) -> int:
+        """Set the checked state of the given items and of all their subitems, in
+        one transaction. Ids that are not (or no longer) live in this card are
+        skipped, so an outbox replay never fails on a since-deleted item.
+
+        ORM-object mutation (see ``delete_checked_items``). Returns the number of
+        items flipped.
+        """
+        tree = ItemTree(await self._list_live_items_in_position_order(checklist_id))
+        flipped = 0
+        for item in tree.with_subitems(item_ids):
+            if item.state.checked != checked:
+                item.state.checked = checked
+                self.session.add(item.state)
+                flipped += 1
+        if flipped:
+            await self.session.commit()
+        return flipped
+
+    async def set_item_positions(
+        self,
+        checklist_id: uuid.UUID,
+        entries: Sequence[CheckListItemPositionBulkEntry],
+    ) -> int:
+        """Write several item positions (index and/or indentation) in one
+        transaction, e.g. an item dragged together with its subitems. Values are
+        stored verbatim (the client computed the fractional indices); items that
+        are not live in this card are skipped.
+
+        ORM-object mutation (see ``delete_checked_items``). Returns the number of
+        positions changed.
+        """
+        items = {
+            it.id: it
+            for it in await self._list_live_items_in_position_order(checklist_id)
+        }
+        changed = 0
+        for entry in entries:
+            item = items.get(entry.id)
+            if item is None:
+                continue
+            values = {
+                key: value
+                for key, value in (
+                    ("index", entry.index),
+                    ("indentation", entry.indentation),
+                )
+                if value is not None and getattr(item.position, key) != value
+            }
+            if not values:
+                continue
+            for key, value in values.items():
+                setattr(item.position, key, value)
+            self.session.add(item.position)
+            changed += 1
+        if changed:
+            await self.session.commit()
+        return changed
 
     async def _list_live_items_in_position_order(
         self, checklist_id: uuid.UUID
@@ -211,8 +289,9 @@ class CheckListItemCRUD(
 
     async def sort_items_by_name(self, checklist_id: uuid.UUID) -> int:
         """Bulk "sort by name": rewrite the positions of all live items (checked
-        and unchecked) so they read A to Z by ``item_sort_key``. Ties keep their
-        current relative order. The new indices are ``1, 2, 3, ...`` so a client
+        and unchecked) so they read A to Z by ``item_sort_key``. Subitems stay with
+        their item and are sorted within it. Ties keep their current relative
+        order. The new indices are ``1, 2, 3, ...`` so a client
         holding the whole card computes the very same values offline, and a later
         offline drag lands between the right neighbours on replay.
 
@@ -223,14 +302,25 @@ class CheckListItemCRUD(
 
         Returns the number of positions changed.
         """
-        items = await self._list_live_items_in_position_order(checklist_id)
-        # Stable sort: equal keys keep their (index, id) order from the query.
-        ordered = sorted(items, key=lambda it: (item_sort_key(it.text), it.text or ""))
+        tree = ItemTree(await self._list_live_items_in_position_order(checklist_id))
+
+        def sort_key(item: CheckListItem):
+            return (item_sort_key(item.text), item.text or "")
+
+        # Stable sorts: equal keys keep their (index, id) order.
+        ordered: List[CheckListItem] = []
+        for group in sorted(tree.groups(), key=lambda group: sort_key(group[0])):
+            ordered.append(group[0])
+            ordered.extend(sorted(group[1:], key=sort_key))
         changed = 0
         for rank, item in enumerate(ordered):
             new_index = float(rank + 1)
-            if item.position.index != new_index:
+            # The first item counts as level 0 even with a stored indentation; it
+            # may not be the first any more, so make its level explicit.
+            level = tree.level(item.id)
+            if (item.position.index, item.position.indentation) != (new_index, level):
                 item.position.index = new_index
+                item.position.indentation = level
                 self.session.add(item.position)
                 changed += 1
         if changed:
@@ -242,16 +332,16 @@ class CheckListItemCRUD(
         ``normalize_item_text`` (the item-suggestion rule) count as duplicates.
         Per group the topmost unchecked copy stays, or the topmost copy when all
         are checked; the others are tombstoned. Items with empty text are never
-        duplicates.
+        duplicates. Subitems of a removed item stay and become normal items.
 
         ORM-object soft delete, parent row only (see ``delete_checked_items``).
         Idempotent: a replay finds no duplicates left.
 
         Returns the number of items tombstoned.
         """
-        items = await self._list_live_items_in_position_order(checklist_id)
+        tree = ItemTree(await self._list_live_items_in_position_order(checklist_id))
         groups: Dict[str, List[CheckListItem]] = defaultdict(list)
-        for item in items:
+        for item in tree.items:
             key = normalize_item_text(item.text)
             if not key:
                 continue
@@ -263,13 +353,7 @@ class CheckListItemCRUD(
             unchecked = [it for it in group if not (it.state and it.state.checked)]
             keeper = unchecked[0] if unchecked else group[0]
             to_delete.extend(it for it in group if it is not keeper)
-        now = naive_utc_now()
-        for item in to_delete:
-            item.deleted_at = now
-            self.session.add(item)
-        if to_delete:
-            await self.session.commit()
-        return len(to_delete)
+        return await self._tombstone_items(tree, to_delete)
 
     async def list_changed_items(
         self,
@@ -407,6 +491,18 @@ class CheckListItemCRUD(
         pos = aliased(CheckListItemPosition)
         cl = aliased(CheckList)
 
+        # The index of the item each row belongs to if it is a subitem: the nearest
+        # level 0 item at or above it, else the first item of the card (which always
+        # counts as level 0, see item_tree.py).
+        group_index_expr: Column = func.coalesce(
+            over(
+                func.max(case((pos.indentation == 0, pos.index), else_=None)),
+                partition_by=cli.checklist_id,
+                order_by=pos.index,
+            ),
+            over(func.min(pos.index), partition_by=cli.checklist_id),
+        ).label("group_index")
+
         # Build base query with joins
         ordering_case = case(
             (cl.checked_items_seperated == True, state.checked), else_=None
@@ -424,6 +520,7 @@ class CheckListItemCRUD(
                 pos,
                 cli.checklist_id,
                 row_number_expr,
+                group_index_expr,
             )
             .join(state, cli.id == state.checklist_item_id)
             .join(pos, cli.id == pos.checklist_item_id)
@@ -434,8 +531,24 @@ class CheckListItemCRUD(
 
         if checked is not None:
             base_query = base_query.where(state.checked == checked)
-        subquery = base_query.subquery()
-        query = select(subquery).where(subquery.c.row_number <= limit_per_checklist)
+        # A CTE, because it is read twice below.
+        subquery = base_query.cte("preview")
+        in_window = subquery.c.row_number <= limit_per_checklist
+        if checked is None:
+            # With separated checked items, an open subitem of a checked item is in
+            # the window while its item may be far behind it. Ship the item along,
+            # or the client would attach the subitem to the wrong one.
+            window = subquery.alias("window_rows")
+            in_window = or_(
+                in_window,
+                select(window.c.id)
+                .where(window.c.row_number <= limit_per_checklist)
+                .where(window.c.indentation > 0)
+                .where(window.c.checklist_id == subquery.c.checklist_id)
+                .where(window.c.group_index == subquery.c.index)
+                .exists(),
+            )
+        query = select(subquery).where(in_window)
 
         result = await self.session.execute(query)
         rows = result.mappings()

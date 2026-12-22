@@ -25,6 +25,7 @@ from checkcheckserver.db.checklist import CheckListCRUD
 from checkcheckserver.db.checklist_position import CheckListPositionCRUD
 from checkcheckserver.db.checklist_label import ChecklistLabelCRUD
 from checkcheckserver.db.checklist_item import CheckListItemCRUD
+from checkcheckserver.item_tree import ItemTree
 from checkcheckserver.db.sync_notification import SyncNotifiationCRUD
 from checkcheckserver.model.checklist import (
     CheckListApiWithSubObj,
@@ -83,7 +84,6 @@ async def duplicate_checklist(
         name_suffix=DUPLICATE_NAME_SUFFIX,
         source_items=source_items,
         keep_checked_state=False,
-        tombstone_source_items=False,
         checklist_crud=checklist_crud,
         checklist_position_crud=checklist_position_crud,
         checklist_label_crud=checklist_label_crud,
@@ -105,7 +105,8 @@ async def duplicate_checklist(
         "owned by the caller. The new card's name gets a "
         f"'{MOVE_CHECKED_NAME_SUFFIX}' suffix and it gets the note, color, view "
         "settings and the caller's own labels of the source; the items keep their "
-        "order and checked state and are removed (tombstoned) from the source. "
+        "order and checked state and are removed (tombstoned) from the source. A "
+        "subitem that is separated from its item by the move becomes a normal item. "
         "Shares, public links and reminders are not copied. Requires 'edit' on the "
         "source (the same as deleting checked items). Idempotent when the body "
         "carries a client `id` for the new card: a replay returns the existing "
@@ -137,9 +138,8 @@ async def move_checked_items(
             checklist_label_crud,
         )
     source = checklist_access.checklist
-    checked_items = await checklist_item_crud.list(
-        checklist_id=source.id, checked=True
-    )
+    source_tree = ItemTree(await checklist_item_crud.list(checklist_id=source.id))
+    checked_items = [it for it in source_tree.items if it.state.checked]
     card = await copy_checklist(
         source=source,
         request=copy_request,
@@ -147,7 +147,7 @@ async def move_checked_items(
         name_suffix=MOVE_CHECKED_NAME_SUFFIX,
         source_items=checked_items,
         keep_checked_state=True,
-        tombstone_source_items=True,
+        move_out_of=source_tree,
         checklist_crud=checklist_crud,
         checklist_position_crud=checklist_position_crud,
         checklist_label_crud=checklist_label_crud,

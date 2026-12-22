@@ -43,6 +43,7 @@ from checkcheckserver.model.checklist_item_position import (
 )
 from checkcheckserver.model.checklist_item_state import (
     CheckListItemState,
+    CheckListItemsSetChecked,
     CheckListItemStateCreate,
     CheckListItemStateUpdate,
     CheckListItemStateWithoutChecklistID,
@@ -191,6 +192,46 @@ async def check_all_items(
     return await _set_all_items_checked(
         True, checklist_access, checklist_item_state_crud, checklist_item_crud, sync_crud
     )
+
+
+@fast_api_checklist_item_state_router.post(
+    "/checklist/{checklist_id}/items/set-checked",
+    response_model=BulkItemOpResult,
+    description=(
+        "Check or uncheck certain items together with all their subitems in a "
+        "single operation. Requires 'check'. Offline-safe (one outbox op); "
+        "idempotent on replay, items that no longer exist are skipped."
+    ),
+)
+async def set_items_checked(
+    body: CheckListItemsSetChecked,
+    checklist_access: UserChecklistAccess = Security(
+        require_checklist_permission(ChecklistAccessLevel.check)
+    ),
+    checklist_item_crud: CheckListItemCRUD = Depends(CheckListItemCRUD.get_crud),
+    sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
+) -> BulkItemOpResult:
+    return await apply_set_items_checked(
+        checklist_access.checklist.id, body, checklist_item_crud, sync_crud
+    )
+
+
+async def apply_set_items_checked(
+    checklist_id: uuid.UUID,
+    body: CheckListItemsSetChecked,
+    checklist_item_crud: CheckListItemCRUD,
+    sync_crud: SyncNotifiationCRUD,
+) -> BulkItemOpResult:
+    """Shared by the authed route and its public link twin."""
+    affected = await checklist_item_crud.set_items_checked(
+        checklist_id=checklist_id, item_ids=body.item_ids, checked=body.checked
+    )
+    if affected:
+        # One card-level poke for the whole batch (cli_id None).
+        await sync_crud.create(SyncNotification(
+            cl_id=checklist_id, cli_id=None, upd_prop="item_state"
+        ))
+    return await bulk_item_op_result(checklist_item_crud, checklist_id, affected)
 
 
 async def _set_all_items_checked(

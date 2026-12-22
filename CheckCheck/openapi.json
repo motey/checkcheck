@@ -2576,7 +2576,7 @@
           "Checklist"
         ],
         "summary": "Move Checked Items",
-        "description": "Move every currently checked item of a checklist into a new checklist owned by the caller. The new card's name gets a '(done)' suffix and it gets the note, color, view settings and the caller's own labels of the source; the items keep their order and checked state and are removed (tombstoned) from the source. Shares, public links and reminders are not copied. Requires 'edit' on the source (the same as deleting checked items). Idempotent when the body carries a client `id` for the new card: a replay returns the existing card and moves nothing again.",
+        "description": "Move every currently checked item of a checklist into a new checklist owned by the caller. The new card's name gets a '(done)' suffix and it gets the note, color, view settings and the caller's own labels of the source; the items keep their order and checked state and are removed (tombstoned) from the source. A subitem that is separated from its item by the move becomes a normal item. Shares, public links and reminders are not copied. Requires 'edit' on the source (the same as deleting checked items). Idempotent when the body carries a client `id` for the new card: a replay returns the existing card and moves nothing again.",
         "operationId": "move_checked_items_api_checklist__checklist_id__items_move_checked_post",
         "security": [
           {
@@ -4361,6 +4361,176 @@
         }
       }
     },
+    "/api/public/checklist/{token}/items/set-checked": {
+      "post": {
+        "tags": [
+          "Checklist Public Share"
+        ],
+        "summary": "Set Public Items Checked",
+        "description": "Check or uncheck certain items together with all their subitems on a publicly shared checklist (anonymous, check).",
+        "operationId": "set_public_items_checked_api_public_checklist__token__items_set_checked_post",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          },
+          {
+            "name": "share_grant",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Share Grant"
+            }
+          },
+          {
+            "name": "x-share-grant",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Share-Grant"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckListItemsSetChecked"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkItemOpResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public/checklist/{token}/items/set-positions": {
+      "post": {
+        "tags": [
+          "Checklist Public Share"
+        ],
+        "summary": "Set Public Item Positions",
+        "description": "Set the position (index and/or indentation) of several items on a publicly shared checklist, e.g. an item moved together with its subitems (anonymous, edit).",
+        "operationId": "set_public_item_positions_api_public_checklist__token__items_set_positions_post",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          },
+          {
+            "name": "share_grant",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Share Grant"
+            }
+          },
+          {
+            "name": "x-share-grant",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Share-Grant"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckListItemPositionsBulkUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkItemOpResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/position": {
       "get": {
         "tags": [
@@ -5099,7 +5269,7 @@
           "Checklist Items"
         ],
         "summary": "Delete Checklist Item",
-        "description": "Delete an existing item from a checklist.",
+        "description": "Delete an existing item from a checklist. Its subitems stay and become normal items.",
         "operationId": "delete_checklist_item_api_checklist__checklist_id__item__checklist_item_id__delete",
         "security": [
           {
@@ -5159,7 +5329,7 @@
           "Checklist Items"
         ],
         "summary": "Delete Checked Items",
-        "description": "Soft-delete every currently-checked item of a checklist in a single operation. Requires 'edit'. Offline-safe (one outbox op); idempotent on replay (already-tombstoned items are skipped).",
+        "description": "Soft-delete every currently-checked item of a checklist in a single operation. Unchecked subitems of a deleted item stay and become normal items. Requires 'edit'. Offline-safe (one outbox op); idempotent on replay (already-tombstoned items are skipped).",
         "operationId": "delete_checked_items_api_checklist__checklist_id__items_delete_checked_post",
         "security": [
           {
@@ -5208,7 +5378,7 @@
           "Checklist Items"
         ],
         "summary": "Remove Duplicate Items",
-        "description": "Soft-delete duplicate items of a checklist in a single operation. Items are duplicates when their text matches ignoring case and whitespace. Per group the topmost unchecked copy stays, otherwise the topmost copy. Requires 'edit'. Offline-safe (one outbox op); idempotent on replay.",
+        "description": "Soft-delete duplicate items of a checklist in a single operation. Items are duplicates when their text matches ignoring case and whitespace. Per group the topmost unchecked copy stays, otherwise the topmost copy. Subitems of a removed item become normal items. Requires 'edit'. Offline-safe (one outbox op); idempotent on replay.",
         "operationId": "remove_duplicate_items_api_checklist__checklist_id__items_remove_duplicates_post",
         "security": [
           {
@@ -5257,7 +5427,7 @@
           "Checklist Items"
         ],
         "summary": "Sort Items By Name",
-        "description": "Sort all items of a checklist (checked and unchecked) A to Z once by rewriting their positions to 1, 2, 3, ... Natural order, ignoring case, accents and whitespace; empty items go last. Manual reordering keeps working afterwards. Requires 'edit'. Offline-safe (one outbox op); idempotent on replay.",
+        "description": "Sort all items of a checklist (checked and unchecked) A to Z once by rewriting their positions to 1, 2, 3, ... Subitems stay with their item and are sorted within it. Natural order, ignoring case, accents and whitespace; empty items go last. Manual reordering keeps working afterwards. Requires 'edit'. Offline-safe (one outbox op); idempotent on replay.",
         "operationId": "sort_items_by_name_api_checklist__checklist_id__items_sort_by_name_post",
         "security": [
           {
@@ -5409,6 +5579,65 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CheckListItemPosition"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/checklist/{checklist_id}/items/set-positions": {
+      "post": {
+        "tags": [
+          "Checklist Items Positioning"
+        ],
+        "summary": "Set Item Positions",
+        "description": "Set the position (index and/or indentation) of several items in a single operation, e.g. an item moved together with its subitems. Requires 'edit'. Offline-safe (one outbox op); idempotent on replay, items that no longer exist are skipped.",
+        "operationId": "set_item_positions_api_checklist__checklist_id__items_set_positions_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "checklist_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Checklist Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckListItemPositionsBulkUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkItemOpResult"
                 }
               }
             }
@@ -5881,6 +6110,65 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkItemOpResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/checklist/{checklist_id}/items/set-checked": {
+      "post": {
+        "tags": [
+          "Checklist Items State"
+        ],
+        "summary": "Set Items Checked",
+        "description": "Check or uncheck certain items together with all their subitems in a single operation. Requires 'check'. Offline-safe (one outbox op); idempotent on replay, items that no longer exist are skipped.",
+        "operationId": "set_items_checked_api_checklist__checklist_id__items_set_checked_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "checklist_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Checklist Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckListItemsSetChecked"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -7423,7 +7711,7 @@
             "type": "integer",
             "minimum": 0.0,
             "title": "Indentation",
-            "description": "To define 'sub'-items you can define an indentation level"
+            "description": "0 = item, 1 = subitem of the nearest item with indentation 0 above it. There is exactly one level of subitems."
           },
           "checklist_item_id": {
             "type": "string",
@@ -7457,6 +7745,7 @@
             "anyOf": [
               {
                 "type": "integer",
+                "maximum": 1.0,
                 "minimum": 0.0
               },
               {
@@ -7464,7 +7753,7 @@
               }
             ],
             "title": "Indentation",
-            "description": "To define 'sub'-items you can define an indentation level",
+            "description": "0 = item, 1 = subitem of the nearest item with indentation 0 above it. There is exactly one level of subitems.",
             "default": 0
           }
         },
@@ -7489,6 +7778,7 @@
             "anyOf": [
               {
                 "type": "integer",
+                "maximum": 1.0,
                 "minimum": 0.0
               },
               {
@@ -7496,11 +7786,53 @@
               }
             ],
             "title": "Indentation",
-            "description": "To define 'sub'-items you can define an indentation level"
+            "description": "0 = item, 1 = subitem of the nearest item with indentation 0 above it. There is exactly one level of subitems."
           }
         },
         "type": "object",
         "title": "CheckListItemPositionApiUpdate"
+      },
+      "CheckListItemPositionBulkEntry": {
+        "properties": {
+          "index": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Index",
+            "description": "Position of the item"
+          },
+          "indentation": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Indentation",
+            "description": "0 = item, 1 = subitem of the nearest item with indentation 0 above it. There is exactly one level of subitems."
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id",
+            "description": "The checklist item to place."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "CheckListItemPositionBulkEntry",
+        "description": "One item of a bulk position write; omitted fields stay as they are."
       },
       "CheckListItemPositionPublicWithoutChecklistID": {
         "properties": {
@@ -7513,7 +7845,7 @@
             "type": "integer",
             "minimum": 0.0,
             "title": "Indentation",
-            "description": "To define 'sub'-items you can define an indentation level"
+            "description": "0 = item, 1 = subitem of the nearest item with indentation 0 above it. There is exactly one level of subitems."
           },
           "updated_at": {
             "type": "string",
@@ -7528,6 +7860,23 @@
           "updated_at"
         ],
         "title": "CheckListItemPositionPublicWithoutChecklistID"
+      },
+      "CheckListItemPositionsBulkUpdate": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CheckListItemPositionBulkEntry"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "The new positions. Items that no longer exist are skipped."
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "CheckListItemPositionsBulkUpdate"
       },
       "CheckListItemRead": {
         "properties": {
@@ -7633,6 +7982,30 @@
         },
         "type": "object",
         "title": "CheckListItemUpdate"
+      },
+      "CheckListItemsSetChecked": {
+        "properties": {
+          "item_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Item Ids",
+            "description": "The items to change. Items that no longer exist are skipped."
+          },
+          "checked": {
+            "type": "boolean",
+            "title": "Checked"
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_ids",
+          "checked"
+        ],
+        "title": "CheckListItemsSetChecked",
+        "description": "Bulk tick/untick of certain items (and always of their subitems)."
       },
       "CheckListPosition": {
         "properties": {
