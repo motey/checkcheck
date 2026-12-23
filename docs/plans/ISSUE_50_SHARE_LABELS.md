@@ -1,7 +1,7 @@
 # Issue #50: share labels with users and groups
 
 Branch: `feat/issue-50-share-labels`, stacked on `feat/issue-45-headings` (migration `0022`
-follows `0021`). Status: draft 2026-12-23, waiting for approval by Tim.
+follows `0021`). Status: approved 2026-12-23.
 
 ## Rules
 
