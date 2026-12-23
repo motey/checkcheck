@@ -20,6 +20,9 @@ explicit individual share (authoritative — never touched here); a group name =
 a row this reconciler owns. **Explicit wins**: a member holding an explicit row
 is left exactly as the owner set it (no group upgrade or downgrade).
 
+Only the direct part of a row (``direct_*``, ``via_group``) is read and written
+here. Access through a shared label is a separate source and stays untouched.
+
 The per-recipient mechanics (invite gate, grid position, notifications, the
 hard-delete seq-advance) are reused from ``api/share_ops.py`` so group access
 behaves identically to individual sharing. See
@@ -131,6 +134,10 @@ async def _reconcile_pair(
     existing = await checklist_collaborator_crud.get_one(
         checklist_id=checklist.id, user_id=user.id
     )
+    # A row without a direct part is access through a label only. For the group
+    # share that is the same as no row.
+    if existing is not None and existing.direct_status is None:
+        existing = None
     # Explicit individual shares are authoritative — leave them exactly as set.
     if existing is not None and existing.via_group is None:
         return "unchanged"
@@ -155,10 +162,12 @@ async def _reconcile_pair(
 
     # A group grants access at `level`. Group-derived rows track the level exactly
     # (up or down); only an explicit row would be left alone (handled above).
-    if existing is not None and existing.permission == level:
+    if existing is not None and existing.direct_permission == level:
         return "unchanged"
 
-    already_accepted = existing is not None and existing.status == ShareStatus.accepted
+    already_accepted = (
+        existing is not None and existing.direct_status == ShareStatus.accepted
+    )
     instant = await grant_share_to_user(
         checklist_id=checklist.id,
         target_user_id=user.id,

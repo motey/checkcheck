@@ -47,6 +47,7 @@ from checkcheckserver.db.checklist_position import (
     CheckListPositionCreate,
     CheckListPositionCRUD,
 )
+from checkcheckserver.api.share_ops import remove_user_access, require_direct_share
 from checkcheckserver.db.checklist_collaborator import CheckListCollaboratorCRUD
 from checkcheckserver.model.checklist_collaborator import CheckListCollaborator
 from checkcheckserver.db.checklist_label import ChecklistLabelCRUD
@@ -397,22 +398,21 @@ async def delete_checklist(
 ):
     if checklist_access.user_is_collaborator():
         leaver_id = checklist_access.user.id
-        await checklist_position_crud.delete(
-            user_id=leaver_id, checklist_id=checklist_id
+        require_direct_share(
+            await checklist_collaborator_crud.get_one(
+                checklist_id=checklist_id, user_id=leaver_id
+            ),
+            leaving=True,
         )
-        await checklist_collaborator_crud.delete(
-            user_id=leaver_id, checklist_id=checklist_id
-        )
-        # Only the leaver should drop the card from their view. Pin the target
-        # explicitly: by now their collaborator row is gone, so dynamic
-        # resolution would exclude them and notify everyone *else* instead.
-        await sync_crud.create(
-            SyncNotification(cl_id=checklist_id, upd_prop="checklist_deleted"),
-            target_user_ids=[leaver_id],
-        )
-        # Everyone still on the card sees the collaborator set changed.
-        await sync_crud.create(
-            SyncNotification(cl_id=checklist_id, upd_prop="share_removed")
+        # Same as leaving through DELETE /shares/{user_id}: only the leaver drops
+        # the card, everyone still on it sees the collaborator set changed.
+        await remove_user_access(
+            checklist_id=checklist_id,
+            user_id=leaver_id,
+            owner_id=checklist_access.checklist.owner_id,
+            checklist_collaborator_crud=checklist_collaborator_crud,
+            checklist_position_crud=checklist_position_crud,
+            sync_crud=sync_crud,
         )
         return
 

@@ -51,6 +51,8 @@ class ShareStatus(str, enum.Enum):
 
 
 class CheckListCollaboratorCreate(TimestampedModel, table=False):
+    """A direct share of one card with one user."""
+
     checklist_id: uuid.UUID = Field(
         foreign_key="checklist.id", primary_key=True, ondelete="CASCADE"
     )
@@ -82,4 +84,64 @@ class CheckListCollaboratorCreate(TimestampedModel, table=False):
 
 
 class CheckListCollaborator(CheckListCollaboratorCreate, table=True):
+    """The access of one user to one card, combined from its sources.
+
+    The access can come from a **direct share** (``direct_*``, for one person or
+    through a group, see ``via_group``) and from a **shared label** (``label_*``).
+    ``permission`` and ``status`` are the result: the access that counts, and the
+    only thing readers have to look at. ``combine_sources`` is the only place that
+    writes them. Change a source through ``CheckListCollaboratorCRUD``, which calls it.
+    """
+
     __tablename__ = "checklist_collaborator"
+
+    # No defaults here, unlike on the create model: a row that skipped
+    # `combine_sources` must fail on insert instead of granting access.
+    permission: SharePermission = Field(
+        sa_type=String, description="The permission level that counts."
+    )
+    status: ShareStatus = Field(
+        sa_type=String, description="The status that counts."
+    )
+    direct_permission: Optional[SharePermission] = Field(
+        default=None,
+        sa_type=String,
+        description="Level of the direct share. NULL if there is none.",
+    )
+    direct_status: Optional[ShareStatus] = Field(
+        default=None,
+        sa_type=String,
+        description="Status of the direct share or invite. NULL if there is none.",
+    )
+    label_permission: Optional[SharePermission] = Field(
+        default=None,
+        sa_type=String,
+        description="Best level through a shared label. NULL if there is none.",
+    )
+    via_label_id: Optional[uuid.UUID] = Field(
+        default=None,
+        foreign_key="label.id",
+        description="The label that grants `label_permission`.",
+    )
+
+    def combine_sources(self) -> bool:
+        """Set ``permission`` and ``status`` from the sources: the highest level of
+        all live sources wins, and an open or declined invite only counts when
+        nothing else grants access. Returns False when no source is left, the row
+        has to go then."""
+        live = []
+        if self.direct_status == ShareStatus.accepted:
+            live.append(self.direct_permission)
+        if self.label_permission is not None:
+            live.append(self.label_permission)
+        if live:
+            # SharePermission is declared from the lowest to the highest level.
+            ladder = list(SharePermission)
+            self.permission = max(live, key=lambda p: ladder.index(SharePermission(p)))
+            self.status = ShareStatus.accepted
+            return True
+        if self.direct_status is not None:
+            self.permission = self.direct_permission
+            self.status = self.direct_status
+            return True
+        return False

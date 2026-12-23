@@ -73,6 +73,7 @@ from checkcheckserver.api.share_ops import (
     ensure_position,
     grant_share_to_user,
     remove_user_access,
+    require_direct_share,
 )
 from checkcheckserver.api.group_share_reconcile import reconcile_group_share
 
@@ -249,7 +250,9 @@ async def upsert_share(
     existing = await checklist_collaborator_crud.get_one(
         checklist_id=checklist_id, user_id=user_id
     )
-    already_accepted = existing is not None and existing.status == ShareStatus.accepted
+    already_accepted = (
+        existing is not None and existing.direct_status == ShareStatus.accepted
+    )
 
     # Actor context for the in-app notification — the owner doing the sharing. No
     # secrets here; just enough to render "X shared 'Card' with you".
@@ -325,6 +328,12 @@ async def delete_share(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="The owner cannot be removed as a collaborator. Transfer ownership or delete the checklist instead.",
         )
+    require_direct_share(
+        await checklist_collaborator_crud.get_one(
+            checklist_id=checklist_id, user_id=user_id
+        ),
+        leaving=is_self,
+    )
     # Hard-remove access + advance the seq so the removed user actually pulls the
     # removal (the poke must be ahead of their cursor) — see remove_user_access.
     await remove_user_access(
@@ -385,7 +394,7 @@ async def transfer_ownership(
     )
     # Demote the previous owner to an 'edit' collaborator (keeps their access and
     # their existing position).
-    await checklist_collaborator_crud.upsert(
+    await checklist_collaborator_crud.set_direct_share(
         checklist_id=checklist_id,
         user_id=old_owner_id,
         permission=SharePermission.edit,
@@ -651,7 +660,7 @@ async def list_my_invites(
             InviteRead(
                 checklist_id=checklist.id,
                 checklist_name=checklist.name,
-                permission=collab.permission,
+                permission=collab.direct_permission,
                 inviter_id=checklist.owner_id,
                 inviter_user_name=inviter.user_name if inviter else None,
                 inviter_display_name=inviter.display_name if inviter else None,
@@ -672,7 +681,7 @@ async def _get_own_pending_invite(
     collab = await checklist_collaborator_crud.get_one(
         checklist_id=checklist_id, user_id=user_id
     )
-    if collab is None or collab.status != ShareStatus.pending:
+    if collab is None or collab.direct_status != ShareStatus.pending:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="You have no pending invite for this checklist.",
@@ -699,10 +708,10 @@ async def accept_invite(
     checklist_label_crud: ChecklistLabelCRUD = Depends(ChecklistLabelCRUD.get_crud),
     sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
 ) -> CheckListApiWithSubObj:
-    invite = await _get_own_pending_invite(
+    await _get_own_pending_invite(
         checklist_id, current_user.id, checklist_collaborator_crud
     )
-    await checklist_collaborator_crud.set_status(
+    collab = await checklist_collaborator_crud.answer_invite(
         checklist_id=checklist_id,
         user_id=current_user.id,
         status=ShareStatus.accepted,
@@ -726,8 +735,8 @@ async def accept_invite(
     checklist.labels = await checklist_label_crud.list_labels_for_user(
         checklist_id=checklist_id, user_id=current_user.id
     )
-    # Just accepted -> the caller now holds the invite's granted level.
-    attach_my_permission(checklist, invite.permission)
+    # Just accepted -> the caller now holds at least the invite's granted level.
+    attach_my_permission(checklist, collab.permission)
     return checklist
 
 
@@ -750,7 +759,7 @@ async def decline_invite(
     # Keep the row as 'declined' (rather than deleting): it lets the UI show "you
     # previously declined" and lets the owner re-invite (which re-arms it to
     # pending via upsert_share). No position is created.
-    await checklist_collaborator_crud.set_status(
+    await checklist_collaborator_crud.answer_invite(
         checklist_id=checklist_id,
         user_id=current_user.id,
         status=ShareStatus.declined,

@@ -372,13 +372,14 @@ class Seeder:
         from checkcheckserver.model.checklist_collaborator import CheckListCollaborator, ShareStatus
         from checkcheckserver.model.checklist_position import CheckListPosition
 
-        self.session.add(CheckListCollaborator(
+        collaborator = CheckListCollaborator(
             checklist_id=cl_id,
             user_id=user_id,
-            permission=permission,
-            status=status,
-            via_group=None,
-        ))
+            direct_permission=permission,
+            direct_status=status,
+        )
+        collaborator.combine_sources()
+        self.session.add(collaborator)
         if status == ShareStatus.accepted and grid_index is not None:
             self.session.add(CheckListPosition(
                 checklist_id=cl_id, user_id=user_id, index=grid_index,

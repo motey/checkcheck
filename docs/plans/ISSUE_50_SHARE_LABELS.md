@@ -1,7 +1,8 @@
 # Issue #50: share labels with users and groups
 
 Branch: `feat/issue-50-share-labels`, stacked on `feat/issue-45-headings` (migration `0022`
-follows `0021`). Status: approved 2026-12-23.
+follows `0021`). Status: approved 2026-12-23. Packages 1 (own branch, PR #55) and 2 are
+done, package 3 is next.
 
 ## Rules
 
@@ -162,6 +163,12 @@ Existing answers for `card_shared` and `card_invited` apply to them.
 2. **Backend, sources of access:** migration, split into direct and label part, all existing
    sharing code moved to it. No visible change; all existing sharing tests must pass
    unmodified.
+   **Done 2026-12-23.** `CheckListCollaborator.combine_sources` computes `permission` and
+   `status`; `CheckListCollaboratorCRUD` changes a source and calls it under a row lock.
+   `share_ops.remove_user_access(source=...)` ends one source and handles the board
+   position. Left for package 3: a CRUD method that sets the label part (the tests write it
+   directly), and the downgrade of `0022`, which today would turn label access into a
+   direct share.
 3. **Backend, label shares:** tables, reconciler, endpoints, invites, groups, transfer,
    copy, visibility queries.
 4. **Backend, feed and notifications**, `openapi.json` and frontend types.

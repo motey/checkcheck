@@ -374,14 +374,15 @@ async def join_public_checklist(
     if checklist is None:
         raise not_found
 
-    # Idempotent: the owner already has the card, and an existing collaborator is
-    # left untouched — joining a lower-level link must never downgrade them.
+    # Idempotent: the owner already has the card, and an existing direct share is
+    # left untouched — joining a lower-level link must never downgrade them. Access
+    # through a label is no direct share: joining adds one next to it.
     is_owner = checklist.owner_id == current_user.id
     existing = await checklist_collaborator_crud.get_one(
         checklist_id=checklist_id, user_id=current_user.id
     )
-    if not is_owner and existing is None:
-        await checklist_collaborator_crud.upsert(
+    if not is_owner and (existing is None or existing.direct_status is None):
+        existing = await checklist_collaborator_crud.set_direct_share(
             checklist_id=checklist_id,
             user_id=current_user.id,
             permission=link.permission,
@@ -395,14 +396,12 @@ async def join_public_checklist(
         )
 
     # The joining user now holds the card as a real principal: "owner" if it is
-    # their own card, their existing level if they were already a collaborator
-    # (join never downgrades), otherwise the link's level they just joined at.
+    # their own card, otherwise the level on their collaborator row (join never
+    # downgrades).
     if is_owner:
         my_level = ChecklistAccessLevel.owner
-    elif existing is not None:
-        my_level = existing.permission
     else:
-        my_level = link.permission
+        my_level = existing.permission
     # Unlike the anonymous routes, the card is scoped to the *joining user* here:
     # they have their own position and labels now.
     return await _public_card_response(
