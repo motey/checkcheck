@@ -23,8 +23,32 @@ requires_invite_off = pytest.mark.skipif(
 )
 
 
+class Device:
+    """A device of a user that only knows the delta feed, and only when it pulls."""
+
+    def __init__(self, user: "User"):
+        self.user = user
+        self.since = 0
+        self.cards: dict = {}
+        self.labels: dict = {}
+
+    def pull(self) -> dict:
+        """Catch up. Returns the feed."""
+        feed = self.user.req(
+            "api/changes", q={"since": self.since, "known": ",".join(self.cards)}
+        )
+        self.since = feed["next_cursor"]
+        for id_ in feed["removed_checklist_ids"] + feed["checklist_tombstones"]:
+            self.cards.pop(id_, None)
+        self.cards.update({card["id"]: User._view(card) for card in feed["checklists"]})
+        for id_ in feed["label_tombstones"]:
+            self.labels.pop(id_, None)
+        self.labels.update({label["id"]: label for label in feed["labels"]})
+        return feed
+
+
 class User:
-    """A user driving the API, and an offline device that only knows the delta feed."""
+    """A user driving the API, and an offline device."""
 
     def __init__(self, name: str):
         self.name = f"{name}-{uuid.uuid4().hex[:8]}"
@@ -32,8 +56,7 @@ class User:
         create_test_user(self.name, password, f"{self.name}@test.de")
         self.token = authorize_for_access_token(self.name, password)
         self.id = self.req("api/user/me")["id"]
-        self.since = 0
-        self.cached: dict = {}
+        self.device = Device(self)
 
     def req(self, path, method="get", status=None, **kw):
         return req(path, method, access_token=self.token, expected_http_code=status, **kw)
@@ -100,15 +123,6 @@ class User:
         level = self.board().get(card, (None,))[0]
         self.req(f"api/checklist/{card}", status=200 if level else 403)
         return level
-
-    def pull(self) -> dict:
-        """Let the offline device catch up. Returns what it shows then."""
-        feed = self.req("api/changes", q={"since": self.since, "known": ",".join(self.cached)})
-        self.since = feed["next_cursor"]
-        for id_ in feed["removed_checklist_ids"] + feed["checklist_tombstones"]:
-            self.cached.pop(id_, None)
-        self.cached.update({card["id"]: self._view(card) for card in feed["checklists"]})
-        return self.cached
 
 
 @pytest.fixture
@@ -578,6 +592,8 @@ class World:
         self.users = [User(f"r{i}") for i in range(4)]
         self.label_owner = {u.label(): u for u in self.users[:3]}
         self.card_owner = {u.card(): u for u in self.users for _ in range(2)}
+        self.names = {label: "label" for label in self.label_owner}
+        self.late = {u: Device(u) for u in self.users}  # these pull only now and then
         self.links: set = set()  # (card, label, user)
         self.shares: dict = {}  # (label, user) -> level
         self.direct: dict = {}  # (card, user) -> level
@@ -620,11 +636,35 @@ class World:
             if self.level(card, user)
         }
 
+    def labels(self, user):
+        return {
+            label: (
+                "owner" if owner is user else self.shares[label, user],
+                self.is_shared(label),
+                self.names[label],
+            )
+            for label, owner in self.label_owner.items()
+            if self.has_label(label, user)
+        }
+
+    def check_device(self, device, history):
+        user = device.user
+        device.pull()
+        assert device.cards == self.board(user), ("device", user.name, history)
+        listed = user.labels()
+        assert device.labels == listed, ("device", user.name, history)
+        shown = {
+            id_: (label["my_permission"], label["is_shared"], label["display_name"])
+            for id_, label in listed.items()
+            if id_ in self.names  # not the labels every new account starts with
+        }
+        assert shown == self.labels(user), (user.name, history)
+
     def step(self) -> str:
         pick = self.random.choice
         actions = [self.share, self.share, self.end_share, self.attach, self.attach]
         actions += [self.attach, self.detach, self.direct_share, self.end_direct]
-        actions += [self.transfer, self.duplicate]
+        actions += [self.transfer, self.duplicate, self.rename, self.reorder]
         return pick(actions)(pick(list(self.card_owner)), pick(list(self.label_owner)), pick(self.users))
 
     def share(self, card, label, user):
@@ -715,6 +755,21 @@ class World:
                 self.links.add((copy, label, user))
         return f"{user.name} duplicates"
 
+    def rename(self, card, label, user):
+        self.names[label] = f"label {len(self.names[label])}" + "x" * self.random.randrange(9)
+        self.label_owner[label].req(
+            f"api/label/{label}", "patch", b={"display_name": self.names[label]}
+        )
+        return "rename label"
+
+    def reorder(self, card, label, user):
+        order = list(self.labels(user))
+        if not order:
+            return "nothing"
+        self.random.shuffle(order)
+        user.req("api/label/sort", "put", b=order)
+        return f"{user.name} sorts labels"
+
 
 @requires_invite_off
 @pytest.mark.parametrize("seed", range(4))
@@ -728,8 +783,11 @@ def test_random_actions(seed):
         for user in world.users:
             expected = world.board(user)
             assert user.board() == expected, (user.name, history)
-            assert user.pull() == expected, ("offline device", user.name, history)
+            world.check_device(user.device, history)
+            if world.random.random() < 0.1:
+                world.check_device(world.late[user], history)
     for user in world.users:
+        world.check_device(world.late[user], history)
         counts = user.req("api/checklist/counts")["labels"]
         for label in world.label_owner:
             cards = {c for c, (_, chips) in world.board(user).items() if label in chips}

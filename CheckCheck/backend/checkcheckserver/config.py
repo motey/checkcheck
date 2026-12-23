@@ -556,7 +556,8 @@ class Config(BaseSettings):
             "`public_link_opened`, `reminder_due`), then by channel (`in_app`, `email`, "
             "`webhook`). Modes are `off`, `immediate`, `hourly` and `daily`; `in_app` and "
             "`webhook` accept only `off` and `immediate`. Users can override every entry "
-            "unless it is listed in NOTIFY_DISABLED_TYPES."
+            "unless it is listed in NOTIFY_DISABLED_TYPES. The entries for `card_shared` and "
+            "`card_invited` also apply to shared labels and invitations to labels."
         ),
         examples=[
             {
@@ -575,7 +576,8 @@ class Config(BaseSettings):
             "types are `card_shared`, `card_invited`, `public_link_opened` and `reminder_due`. "
             "The settings UI shows those entries as locked by the administrator. Listing "
             "`reminder_due` also stops the reminder scan, so due reminders are not delivered on "
-            "any channel. Empty by default."
+            "any channel. `card_shared` and `card_invited` also cover shared labels and "
+            "invitations to labels. Empty by default."
         ),
         examples=[["public_link_opened"]],
     )

@@ -22,7 +22,8 @@ and links back to the app, for instances where a card title is sensitive. In
 appears anywhere in the message, including the subject and the HTML part.
 
 **Links come from ``SERVER_PUBLIC_URL`` only**, never from request headers, and
-always in the shape ``/?card={cl_id}&n={notification_id}``. The ``n`` parameter
+always in the shape ``/?card={cl_id}&n={notification_id}`` (or, for a label, the
+board filtered by it: ``/?label={label_id}&n={notification_id}``). The ``n`` parameter
 is what lets the SPA mark the notification read once the card is actually on
 screen (chunk E5): marking it in a redirect endpoint would let a mail scanner
 that pre-fetches links mark everything read before the human ever looked.
@@ -94,6 +95,9 @@ def notification_context(
         "cl_id": str(cl_id) if cl_id else None,
         "actor": actor or None,
         "checklist_name": payload.get("checklist_name") or None,
+        # Only for the two label types, which have no card.
+        "label_id": payload.get("label_id") or None,
+        "label_name": payload.get("label_name") or None,
         # The user's own text on a reminder (chunk R2). Null for every other
         # type, and stripped in `minimal` exactly like a card title: it is text
         # somebody typed about a card, and it leaves the instance the same way.
@@ -107,7 +111,8 @@ def notification_context(
 
 
 def card_url(context: dict, config: Config) -> str:
-    """Deep link to the card this notification is about.
+    """Deep link to the card this notification is about, or to the board filtered by
+    the label it is about.
 
     ``/?card=…&n=…`` rather than a dedicated route, because the client is a
     single page: the query parameters are read by ``pages/index.vue``, which
@@ -115,9 +120,13 @@ def card_url(context: dict, config: Config) -> str:
     """
     base = (config.SERVER_PUBLIC_URL or "").rstrip("/")
     cl_id = context.get("cl_id")
-    if not cl_id:
+    label_id = context.get("label_id")
+    if cl_id:
+        url = f"{base}/?card={quote(str(cl_id))}"
+    elif label_id:
+        url = f"{base}/?label={quote(str(label_id))}"
+    else:
         return base or "/"
-    url = f"{base}/?card={quote(str(cl_id))}"
     notification_id = context.get("notification_id")
     if notification_id:
         url += f"&n={quote(str(notification_id))}"
@@ -136,6 +145,13 @@ def _card_name(context: dict, config: Config) -> Optional[str]:
     if _minimal(config):
         return None
     return context.get("checklist_name")
+
+
+def _label_name(context: dict, config: Config) -> Optional[str]:
+    """The shared label's name, held to the same rule as a card title."""
+    if _minimal(config):
+        return None
+    return context.get("label_name")
 
 
 def _link_name(context: dict, config: Config) -> Optional[str]:
@@ -200,6 +216,8 @@ def _wording_for_one(context: dict, config: Config) -> str:
         if card:
             return f'You were invited to "{card}"'
         return "You were invited to a card"
+    if type in ("label_shared", "label_invited"):
+        return _label_title(type, actor, _label_name(context, config))
     if type == "public_link_opened":
         link = _link_name(context, config)
         if link and card:
@@ -213,6 +231,22 @@ def _wording_for_one(context: dict, config: Config) -> str:
     if card:
         return f'"{card}" was shared with you'
     return "A card was shared with you"
+
+
+def _label_title(type: str, actor: Optional[str], label: Optional[str]) -> str:
+    """The subject or push title about a label. Both names are None in `minimal`."""
+    invited = type == "label_invited"
+    if not label:
+        if invited:
+            return "You were invited to a label"
+        return "A label was shared with you"
+    if actor:
+        if invited:
+            return f'{actor} invited you to the label "{label}"'
+        return f'{actor} shared the label "{label}" with you'
+    if invited:
+        return f'You were invited to the label "{label}"'
+    return f'The label "{label}" was shared with you'
 
 
 def _subject_for_many(contexts: List[dict], config: Config) -> str:
@@ -242,6 +276,14 @@ def _wording_for_many(contexts: List[dict], config: Config) -> str:
         if actor:
             return f"{actor} invited you to {count} cards"
         return f"You were invited to {count} cards"
+    if type == "label_invited":
+        if actor:
+            return f"{actor} invited you to {count} labels"
+        return f"You were invited to {count} labels"
+    if type == "label_shared":
+        if actor:
+            return f"{actor} shared {count} labels with you"
+        return f"{count} labels were shared with you"
     if type == "public_link_opened":
         return f"{count} of your public links were opened"
     if actor:
@@ -263,6 +305,13 @@ def _line_for(context: dict, config: Config) -> str:
     if type == "card_invited":
         who = actor or "Someone"
         return f"{who} invited you to {subject_card}."
+    if type in ("label_shared", "label_invited"):
+        who = actor or "Someone"
+        label = _label_name(context, config)
+        subject_label = f'the label "{label}"' if label else "a label"
+        if type == "label_invited":
+            return f"{who} invited you to {subject_label}."
+        return f"{who} shared {subject_label} and the cards in it with you."
     if type == "public_link_opened":
         link = _link_name(context, config)
         if link:
@@ -366,6 +415,9 @@ def webhook_body(context: dict, config: Config) -> dict:
         "notification_id": context.get("notification_id"),
         "checklist_id": context.get("cl_id"),
         "checklist_name": _card_name(context, config),
+        # Null for everything except a shared label, which has no checklist.
+        "label_id": context.get("label_id"),
+        "label_name": _label_name(context, config),
         "actor": _actor_name(context, config),
         # Null for everything except a reminder, and null there too under
         # `minimal`. Present either way, like every other key here.
@@ -420,6 +472,8 @@ def _push_title(context: dict, config: Config) -> str:
         if card:
             return f'You were invited to "{card}"'
         return "You were invited to a card"
+    if type in ("label_shared", "label_invited"):
+        return _label_title(type, actor, None if minimal else context.get("label_name"))
     if type == "public_link_opened":
         if minimal:
             return "One of your public links was opened"
@@ -583,12 +637,17 @@ def _headers(
         # RFC 8058: tells the mail client it may unsubscribe with a single POST
         # to that URL, without opening a browser and without a confirmation step.
         headers["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
-    cards = {context.get("cl_id") for context in contexts if context.get("cl_id")}
-    if len(cards) == 1:
-        # Everything about one card threads together in the recipient's client.
-        # A message covering several cards deliberately gets no thread: it does
+    subjects = set()
+    for context in contexts:
+        if context.get("cl_id"):
+            subjects.add(f"card-{context['cl_id']}")
+        elif context.get("label_id"):
+            subjects.add(f"label-{context['label_id']}")
+    if len(subjects) == 1:
+        # Everything about one card (or label) threads together in the recipient's
+        # client. A message covering several deliberately gets no thread: it does
         # not belong under any one of them.
-        reference = f"<card-{cards.pop()}@{message_id_domain(config)}>"
+        reference = f"<{subjects.pop()}@{message_id_domain(config)}>"
         headers["References"] = reference
         headers["In-Reply-To"] = reference
     return headers
@@ -614,7 +673,7 @@ def _item_context(context: dict, config: Config) -> dict:
     """One notification as a template-ready dict.
 
     ``line`` and ``url`` are fully resolved sentences: a bundled template never
-    needs anything else. ``card_name``, ``actor`` and ``note`` are included only
+    needs anything else. The names, ``actor`` and ``note`` are included only
     in ``full`` mode, as an escape hatch for an operator override that wants
     the raw fields rather than the precomputed sentence; the keys are simply
     absent under ``minimal``, which is what keeps such an override from
@@ -631,6 +690,7 @@ def _item_context(context: dict, config: Config) -> dict:
     }
     if not _minimal(config):
         item["card_name"] = context.get("checklist_name")
+        item["label_name"] = context.get("label_name")
         item["actor"] = context.get("actor")
         item["note"] = context.get("note")
     return item

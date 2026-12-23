@@ -61,6 +61,7 @@ from checkcheckserver.notify.prefs import (
     NotificationMode,
     PreferenceChannel,
     resolve_mode,
+    settings_type,
 )
 
 
@@ -200,17 +201,18 @@ async def emit_notification(
     *,
     user_id: uuid.UUID,
     type: NotificationType,
-    cl_id: uuid.UUID,
+    cl_id: Optional[uuid.UUID] = None,
+    label_id: Optional[uuid.UUID] = None,
     payload: Optional[dict] = None,
     config: Optional[Config] = None,
 ) -> Optional[Notification]:
     """Deliver one notification to every channel the recipient wants it on.
 
     This is the one place a ``Notification`` is created, and the one place mail
-    is queued for one. ``cl_id`` is required because every notification refers to
-    a card and the SSE envelope (``SyncNotification.cl_id``) is non-nullable; the
-    push is pinned to ``user_id`` so only the recipient's connected clients
-    refresh.
+    is queued for one. Every notification refers to a card (``cl_id``) or a label
+    (``label_id``, stored in the payload), and one of the two is required because the
+    SSE envelope (``SyncNotification.cl_id``) is non-nullable; the push is pinned to
+    ``user_id`` so only the recipient's connected clients refresh.
 
     Returns the created row, or **None** when the recipient has the ``in_app``
     channel switched off for this type: the matrix offers that choice, and the
@@ -222,6 +224,10 @@ async def emit_notification(
     ``config`` is an injection seam for tests (an instance with mail off, an
     administrator's cap); production leaves it unset.
     """
+    if (cl_id is None) == (label_id is None):
+        raise ValueError("A notification refers to either a card or a label.")
+    if label_id is not None:
+        payload = {**(payload or {}), "label_id": str(label_id)}
     cfg = config or _default_config()
     session = notification_crud.session
     type_value = type.value if isinstance(type, NotificationType) else str(type)
@@ -247,7 +253,7 @@ async def emit_notification(
             )
         )
         await sync_crud.create(
-            SyncNotification(cl_id=cl_id, upd_prop="notification"),
+            SyncNotification(cl_id=cl_id or label_id, upd_prop="notification"),
             target_user_ids=[user_id],
         )
 
@@ -379,7 +385,7 @@ async def _queue_email(
         recipient_name=user.display_name or user.user_name,
         unsubscribe_url=unsubscribe.unsubscribe_url(
             user_id=user_id,
-            type=type,
+            type=settings_type(type),
             secret=settings.unsubscribe_secret,
             config=config,
             now=now,

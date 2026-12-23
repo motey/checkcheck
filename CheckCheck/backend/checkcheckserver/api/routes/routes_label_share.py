@@ -14,6 +14,7 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 from checkcheckserver.api.auth.security import get_current_user
 from checkcheckserver.api.label_share_ops import (
+    notify_new_recipients,
     set_label_group_share,
     stage_end,
     stage_grant,
@@ -196,9 +197,11 @@ async def upsert_label_share(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"No user with id '{user_id}'.",
         )
-    async with label_access_change(session, label_id=label.id):
+    async with label_access_change(session, label_id=label.id) as change:
         share = await stage_grant(session, label.id, user_id, body.permission)
-    return _share_read(share, target)
+    result = _share_read(share, target)
+    await notify_new_recipients(session, label, change)
+    return result
 
 
 @fast_api_label_share_router.delete(

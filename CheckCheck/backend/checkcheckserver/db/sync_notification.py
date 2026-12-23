@@ -139,7 +139,14 @@ class SyncNotifiationCRUD(
         ``notification`` (personal bell events, not board data returned by the
         delta feed) and the poke itself get no poke — avoids useless pulls and
         recursion.
+
+        A ``label`` event carries the id of a label in ``cl_id``. Nobody can be
+        resolved from that, so the recipients have to be given.
         """
+        if noti.upd_prop == "label":
+            if target_user_ids is None:
+                raise ValueError("A 'label' event needs explicit target_user_ids.")
+            target_tokens = []
         await self._emit(noti, target_user_ids, target_tokens)
 
         if noti.upd_prop not in ("changes_available", "notification"):

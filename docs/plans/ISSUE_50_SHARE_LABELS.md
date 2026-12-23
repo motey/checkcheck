@@ -1,8 +1,8 @@
 # Issue #50: share labels with users and groups
 
 Branch: `feat/issue-50-share-labels`, stacked on `feat/issue-45-headings` (migration `0022`
-follows `0021`). Status: approved 2026-12-23. Packages 1 (own branch, PR #55), 2 and
-3 are done, package 4 is next.
+follows `0021`). Status: approved 2026-12-23. Packages 1 (own branch, PR #55), 2, 3
+and 4 are done, package 5 is next.
 
 ## Rules
 
@@ -183,9 +183,28 @@ Existing answers for `card_shared` and `card_invited` apply to them.
    * Live events: one `changes_available` per change with everybody affected, no event per
      card. A change without any card reaches nobody yet.
 
-   Left for package 4: the feed's `labels` and `label_tombstones` (only own labels so far),
-   the `label` event, a poke to the recipients when a label is renamed, notifications.
 4. **Backend, feed and notifications**, `openapi.json` and frontend types.
+   **Done 2026-12-23.** How it works:
+   * The feed sends a label when the label or a share of it changed. For the owner any share
+     of the label counts, because `is_shared` depends on them.
+   * `label_tombstones` contains every share of the caller that changed and is not accepted,
+     not only ended ones: a share that ended and was offered again while the device was
+     offline is `pending`, and the label has to go there too.
+   * `label_access_change` compares the shares before and after. It sends the `label` event to
+     the owner and the changed recipients, except to those who get the poke for a card anyway,
+     so everybody gets one poke. Renaming and colour send `label` to all recipients, and to
+     the owner if the label is on none of their cards.
+   * An invitee gets the `label` event too, so the app can refresh the invites with it.
+   * `label_shared` and `label_invited` have no settings of their own. `settings_type` in
+     `notify/prefs.py` maps them to `card_shared` and `card_invited` on every level: the user's
+     answer, `NOTIFY_DEFAULT_MODES`, `NOTIFY_DISABLED_TYPES`, the unsubscribe link. The settings
+     API does not list them, so the settings dialog works unchanged.
+   * A notification about a label has no `cl_id`. `label_id` and `label_name` are in the
+     payload, the link is `/?label=<id>&n=<notification>`.
+
+   Left for package 6: wording, icon and click target of the two types in the bell (until then
+   it says "Update on a list"), and labels in the text of the "share" row. The link of an invite
+   leads to a filter for a label the user does not have yet.
 5. **Frontend, data:** label and share stores, delta, outbox, card copy.
 6. **Frontend, interface.**
 7. **Docs and full test run:** CHANGELOG, README, `SYNC_PROTOCOL.md`, seed data.

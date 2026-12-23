@@ -14,6 +14,8 @@ transaction::
     async with label_access_change(session, label_id=label.id):
         share.status = LabelShareStatus.accepted
         session.add(share)
+
+It also tells the devices of everybody concerned to pull.
 """
 
 import contextlib
@@ -43,6 +45,17 @@ from checkcheckserver.model.label_share import LabelShare, LabelShareStatus
 from checkcheckserver.model.sync_notifications import SyncNotification
 
 CardUser = Tuple[uuid.UUID, uuid.UUID]
+# Status and permission of a label share.
+ShareState = Tuple[str, str]
+
+
+class LabelAccessChange:
+    """What a ``label_access_change`` block did. Filled in when the block is left."""
+
+    def __init__(self) -> None:
+        # Per recipient whose share of the label changed: the state before (None if
+        # there was no share) and after.
+        self.shares: Dict[uuid.UUID, Tuple[Optional[ShareState], ShareState]] = {}
 
 
 class _Target:
@@ -115,6 +128,19 @@ async def _cards_of_label(
     return {*linked.all(), *granted.all()}
 
 
+async def _read_shares(
+    session: AsyncSession, label_id: Optional[uuid.UUID]
+) -> Dict[uuid.UUID, ShareState]:
+    if label_id is None:
+        return {}
+    rows = await session.exec(
+        select(LabelShare.user_id, LabelShare.status, LabelShare.permission).where(
+            LabelShare.label_id == label_id
+        )
+    )
+    return {user_id: (status, permission) for user_id, status, permission in rows.all()}
+
+
 @contextlib.asynccontextmanager
 async def label_access_change(
     session: AsyncSession,
@@ -124,18 +150,27 @@ async def label_access_change(
 ):
     """Change sources of label access inside this block, for the given cards and/or all
     cards of a label. Stage the changes only, do not commit: they are committed here
-    together with the resulting access, or rolled back together."""
+    together with the resulting access, or rolled back together. Shares may only change
+    for the label given as ``label_id``."""
     # Before the first read: a change by another request is either fully visible here,
     # or that request sees ours.
     await lock_access_changes(session)
     cards = set(checklist_ids)
     if label_id is not None:
         cards |= await _cards_of_label(session, label_id)
+    change = LabelAccessChange()
     try:
         before = await _read_target(session, cards)
-        yield
+        shares_before = await _read_shares(session, label_id)
+        yield change
         await session.flush()
         affected_users, affected_card = await _apply(session, cards, before)
+        # Shares are never deleted, so everything that changed is still there.
+        change.shares = {
+            user_id: (shares_before.get(user_id), state)
+            for user_id, state in (await _read_shares(session, label_id)).items()
+            if shares_before.get(user_id) != state
+        }
         await session.commit()
     except BaseException:
         await session.rollback()
@@ -151,6 +186,24 @@ async def label_access_change(
             ),
             target_user_ids=sorted(affected_users),
             target_tokens=[],
+        )
+    if change.shares:
+        # The owner too: `is_shared` of the label may have changed. Who got the poke
+        # above needs no second one.
+        owner = await session.exec(select(Label.owner_id).where(Label.id == label_id))
+        await notify_label_users(
+            session, label_id, {owner.one(), *change.shares} - affected_users
+        )
+
+
+async def notify_label_users(
+    session: AsyncSession, label_id: uuid.UUID, user_ids: Set[uuid.UUID]
+) -> None:
+    """Send a ``label`` event, and with it the poke to pull, to these users."""
+    if user_ids:
+        await SyncNotifiationCRUD(session).create(
+            SyncNotification(cl_id=label_id, upd_prop="label"),
+            target_user_ids=sorted(user_ids),
         )
 
 

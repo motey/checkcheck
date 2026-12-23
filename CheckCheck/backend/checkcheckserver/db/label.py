@@ -14,7 +14,19 @@ from fastapi import Depends
 import contextlib
 from typing import Optional
 from sqlmodel.ext.asyncio.session import AsyncSession
-from sqlmodel import Field, select, delete, Column, JSON, SQLModel, func, col, desc
+from sqlmodel import (
+    Field,
+    select,
+    delete,
+    Column,
+    JSON,
+    SQLModel,
+    func,
+    col,
+    desc,
+    and_,
+    or_,
+)
 from sqlalchemy.orm import selectinload
 
 import uuid
@@ -29,7 +41,7 @@ from checkcheckserver.model.checklist_color_scheme import (
 
 from checkcheckserver.model.label import Label, LabelUpdate, LabelCreate
 
-from checkcheckserver.model.label_share import LabelShare
+from checkcheckserver.model.label_share import LabelShare, LabelShareStatus
 from checkcheckserver.db.label_share import LabelShareCRUD, visible_label_ids
 
 from checkcheckserver.db._base_crud import create_crud_base
@@ -83,32 +95,59 @@ class LabelCRUD(
         user_id: uuid.UUID,
         since: int,
     ) -> List[Label]:
-        """Live labels owned by the caller that changed after ``since`` (WI-4)."""
+        """The caller's live labels that changed after ``since`` (WI-4), own ones and
+        accepted shared ones, as the caller sees them. A change of a share counts as
+        well: for the recipient it holds the level and the order, for the owner it
+        decides ``is_shared`` without touching the label itself."""
+        changed_shares = select(LabelShare.label_id).where(
+            col(LabelShare.server_seq) > since
+        )
         query = (
             select(Label)
             .where(
-                Label.owner_id == user_id,
-                col(Label.deleted_at).is_(None),
-                col(Label.server_seq) > since,
+                col(Label.id).in_(visible_label_ids(user_id)),
+                or_(
+                    col(Label.server_seq) > since,
+                    and_(
+                        Label.owner_id == user_id,
+                        col(Label.id).in_(changed_shares),
+                    ),
+                    col(Label.id).in_(
+                        changed_shares.where(LabelShare.user_id == user_id)
+                    ),
+                ),
             )
             .options(selectinload(Label.color))
         )
-        results = await self.session.exec(statement=query)
-        return list(results.all())
+        labels = list((await self.session.exec(statement=query)).all())
+        await LabelShareCRUD(self.session).scope_labels_to_user(
+            labels, user_id, with_owner_names=True
+        )
+        return labels
 
     async def list_tombstoned_ids(
         self,
         user_id: uuid.UUID,
         since: int,
     ) -> List[uuid.UUID]:
-        """Ids of the caller's labels tombstoned after ``since`` (WI-4)."""
-        query = select(Label.id).where(
+        """Ids of labels the caller lost after ``since`` (WI-4): own ones that were
+        deleted, and shared ones whose share is over. A share that is only an invite
+        counts as over, too: it may have ended and been offered again while the device
+        was offline. For a label the device never had, the id has no effect."""
+        own = select(Label.id).where(
             Label.owner_id == user_id,
             col(Label.deleted_at).is_not(None),
             col(Label.server_seq) > since,
         )
-        results = await self.session.exec(statement=query)
-        return list(results.all())
+        shared = select(LabelShare.label_id).where(
+            LabelShare.user_id == user_id,
+            LabelShare.status != LabelShareStatus.accepted.value,
+            col(LabelShare.server_seq) > since,
+        )
+        return [
+            *(await self.session.exec(own)).all(),
+            *(await self.session.exec(shared)).all(),
+        ]
 
     async def sort(
         self,

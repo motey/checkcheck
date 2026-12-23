@@ -87,7 +87,7 @@ class LabelReadAPI(LabelUpdate, table=False):
     )
     owner_name: Optional[str] = Field(
         default=None,
-        description="Name of the owner. Only set in label lists, and only for labels of others.",
+        description="Name of the owner, for labels of others. Always set in label lists, may be missing on the labels of a card.",
     )
 
 

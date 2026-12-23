@@ -37,7 +37,10 @@ from checkcheckserver.model.checklist_label import CheckListLabel
 from checkcheckserver.model.label_share import LabelShareStatus
 from checkcheckserver.db.label_share import LabelShareCRUD
 from checkcheckserver.api.label_share_ops import require_may_attach, stage_end
-from checkcheckserver.api.label_share_reconcile import label_access_change
+from checkcheckserver.api.label_share_reconcile import (
+    label_access_change,
+    notify_label_users,
+)
 from checkcheckserver.db.label import LabelCRUD
 from checkcheckserver.db.checklist_label import ChecklistLabelCRUD
 from checkcheckserver.db.checklist_position import CheckListPositionCRUD
@@ -91,7 +94,7 @@ async def _notify_label_change(
     label_id: uuid.UUID,
     user_id: uuid.UUID,
 ) -> None:
-    """Tell this user's other devices that a label-level change altered cards.
+    """Tell the devices of everybody who has the label that it changed.
 
     Renaming, recolouring or deleting a label changes the chips on every card the
     user attached it to, but those cards' own rows are untouched, so nothing at
@@ -105,8 +108,10 @@ async def _notify_label_change(
     ``checklist_label`` handler refreshes exactly those cards; each event carries
     the ``changes_available`` poke a local-first client actually acts on.
 
-    Pinned to this user: labels are a per-user layer, so a collaborator on a
-    shared card must not be told about (or shown) our label change.
+    Pinned to this user, the owner of the label: a collaborator on a shared card
+    must not be told about (or shown) our label change. Those the label is shared
+    with get one ``label`` event instead, and so does the owner if the label is on
+    none of their cards.
     """
     checklist_ids = await checklist_label_crud.list_checklist_ids_for_label(
         label_id=label_id, user_id=user_id
@@ -117,6 +122,14 @@ async def _notify_label_change(
             target_user_ids=[user_id],
             target_tokens=[],
         )
+    session = sync_crud.session
+    shares = await LabelShareCRUD(session).list_for_label(label_id)
+    others = {
+        share.user_id for share in shares if share.status == LabelShareStatus.accepted
+    }
+    await notify_label_users(
+        session, label_id, others if checklist_ids else others | {user_id}
+    )
 
 
 async def get_own_label(

@@ -79,7 +79,7 @@ declare global {
     type TransferOwnershipResultType = components["schemas"]["TransferOwnershipResult"]
     type InviteReadType = components["schemas"]["InviteRead"]
     type NotificationReadType = components["schemas"]["NotificationRead"]
-    type NotificationType = components["schemas"]["NotificationType"]   // card_shared|card_invited|public_link_opened
+    type NotificationType = components["schemas"]["NotificationType"]
     type UnreadCountResultType = components["schemas"]["UnreadCountResult"]
 
     // Notification preferences (email notifications, chunks E3-E5). The GET
@@ -125,6 +125,8 @@ declare global {
         | "checklist" | "checklist_position" | "checklist_created" | "checklist_deleted"
         | "checklist_label"
         | "share_added" | "share_removed" | "share_invited" | "notification"
+        // A label or its sharing changed. `cl_id` is the label's id.
+        | "label"
         // WI-5 local-first poke: emitted alongside every board-mutating event.
         // The legacy path ignores it (no matching switch branch); the flag-on
         // path (WI-10) uses it as its single "pull GET /api/changes" trigger.

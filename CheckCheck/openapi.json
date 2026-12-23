@@ -3505,6 +3505,470 @@
         }
       }
     },
+    "/api/label/{label_id}/shares": {
+      "get": {
+        "tags": [
+          "Label Sharing"
+        ],
+        "summary": "List Label Shares",
+        "description": "List who a label is shared with. Owner only.",
+        "operationId": "list_label_shares_api_label__label_id__shares_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "label_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Label Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LabelShareRead"
+                  },
+                  "title": "Response List Label Shares Api Label  Label Id  Shares Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/label/{label_id}/shares/group": {
+      "get": {
+        "tags": [
+          "Label Sharing"
+        ],
+        "summary": "List Label Group Shares",
+        "description": "List the OIDC groups a label is shared with. Owner only.",
+        "operationId": "list_label_group_shares_api_label__label_id__shares_group_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "label_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Label Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GroupShareRead"
+                  },
+                  "title": "Response List Label Group Shares Api Label  Label Id  Shares Group Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/label/{label_id}/shares/group/{group}": {
+      "put": {
+        "tags": [
+          "Label Sharing"
+        ],
+        "summary": "Share Label With Group",
+        "description": "Share a label with an OIDC group, or change the level. A living share: current members get it now, later ones with their next login, and who leaves the group loses it. An individual share wins over a group share. Owner only.",
+        "operationId": "share_label_with_group_api_label__label_id__shares_group__group__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "group",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Group"
+            }
+          },
+          {
+            "name": "label_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Label Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupShareRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupShareResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Label Sharing"
+        ],
+        "summary": "Revoke Label Group Share",
+        "description": "Stop sharing a label with an OIDC group. Individual shares stay. Owner only.",
+        "operationId": "revoke_label_group_share_api_label__label_id__shares_group__group__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "group",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Group"
+            }
+          },
+          {
+            "name": "label_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Label Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/label/{label_id}/shares/{user_id}": {
+      "put": {
+        "tags": [
+          "Label Sharing"
+        ],
+        "summary": "Upsert Label Share",
+        "description": "Share a label with a user, or change the level. The user gets access to every card in the label, now and later. A card is in the label when its owner attached the label. With 'edit' the user may also add own cards. Owner only.",
+        "operationId": "upsert_label_share_api_label__label_id__shares__user_id__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "label_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Label Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareUpsertRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelShareRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Label Sharing"
+        ],
+        "summary": "Delete Label Share",
+        "description": "End a label share. The owner may end any, a recipient their own (leave). The recipient loses the access the label gave, and their own cards leave the label.",
+        "operationId": "delete_label_share_api_label__label_id__shares__user_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "label_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Label Id"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/user/me/label-invites": {
+      "get": {
+        "tags": [
+          "Label Sharing"
+        ],
+        "summary": "List My Label Invites",
+        "description": "List the current user's pending label invites.",
+        "operationId": "list_my_label_invites_api_user_me_label_invites_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LabelInviteRead"
+                  },
+                  "type": "array",
+                  "title": "Response List My Label Invites Api User Me Label Invites Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/label/{label_id}/invites/accept": {
+      "post": {
+        "tags": [
+          "Label Sharing"
+        ],
+        "summary": "Accept Label Invite",
+        "description": "Accept a label invite: the label and the cards in it appear. Returns the label.",
+        "operationId": "accept_label_invite_api_label__label_id__invites_accept_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "label_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Label Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelReadAPI"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/label/{label_id}/invites/decline": {
+      "post": {
+        "tags": [
+          "Label Sharing"
+        ],
+        "summary": "Decline Label Invite",
+        "description": "Decline a label invite. The owner can invite again.",
+        "operationId": "decline_label_invite_api_label__label_id__invites_decline_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "label_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Label Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/public/checklist/{token}": {
       "get": {
         "tags": [
@@ -6793,7 +7257,7 @@
           "Checklist Labels"
         ],
         "summary": "List Labels",
-        "description": "List all labels of the current user",
+        "description": "List all labels of the current user: own ones and accepted shared ones, in the user's own order.",
         "operationId": "list_labels_api_label_get",
         "responses": {
           "200": {
@@ -9421,6 +9885,75 @@
         ],
         "title": "LabelCreate"
       },
+      "LabelInviteRead": {
+        "properties": {
+          "label_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Label Id"
+          },
+          "label_name": {
+            "type": "string",
+            "title": "Label Name"
+          },
+          "color_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color Id"
+          },
+          "permission": {
+            "$ref": "#/components/schemas/SharePermission"
+          },
+          "inviter_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Inviter Id"
+          },
+          "inviter_user_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inviter User Name"
+          },
+          "inviter_display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inviter Display Name"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label_id",
+          "label_name",
+          "permission",
+          "inviter_id",
+          "created_at"
+        ],
+        "title": "LabelInviteRead",
+        "description": "A pending label invite as the invitee sees it."
+      },
       "LabelReadAPI": {
         "properties": {
           "id": {
@@ -9483,6 +10016,36 @@
                 "type": "null"
               }
             ]
+          },
+          "my_permission": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "view",
+              "check",
+              "edit"
+            ],
+            "title": "My Permission",
+            "description": "'owner' for an own label, otherwise the level it is shared with the caller at.",
+            "default": "owner"
+          },
+          "is_shared": {
+            "type": "boolean",
+            "title": "Is Shared",
+            "description": "True when at least one other user has accepted the label.",
+            "default": false
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name",
+            "description": "Name of the owner, for labels of others. Always set in label lists, may be missing on the labels of a card."
           }
         },
         "type": "object",
@@ -9493,6 +10056,72 @@
           "color"
         ],
         "title": "LabelReadAPI"
+      },
+      "LabelShareRead": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "User Id"
+          },
+          "user_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Name"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "permission": {
+            "$ref": "#/components/schemas/SharePermission"
+          },
+          "status": {
+            "$ref": "#/components/schemas/LabelShareStatus"
+          },
+          "via_group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Via Group"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "permission",
+          "status"
+        ],
+        "title": "LabelShareRead",
+        "description": "One recipient of a label. Ended shares are not listed."
+      },
+      "LabelShareStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "accepted",
+          "declined",
+          "ended"
+        ],
+        "title": "LabelShareStatus"
       },
       "LabelUpdate": {
         "properties": {
@@ -9819,6 +10448,8 @@
         "enum": [
           "card_shared",
           "card_invited",
+          "label_shared",
+          "label_invited",
           "public_link_opened",
           "reminder_due"
         ],
@@ -10914,6 +11545,39 @@
             ],
             "title": "Via Group",
             "description": "Set to the OIDC group name when this collaborator's access was materialized from a group share (rather than an explicit individual share). The people-list UI hides these rows \u2014 they are represented by the group in the group-share list \u2014 so only explicit shares are shown."
+          },
+          "direct_permission": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SharePermission"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Level of the direct share, individual or through a group. Empty if there is none. `permission` is the level that counts, over all sources."
+          },
+          "direct_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShareStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Status of the direct share."
+          },
+          "via_label": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ViaLabel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The shared label that gives this user access. Can only be changed on the label."
           }
         },
         "type": "object",
@@ -10979,7 +11643,7 @@
             "type": "string",
             "format": "uuid",
             "title": "Cl Id",
-            "description": "Checklist that has to be updated by the client"
+            "description": "Checklist that has to be updated by the client. The label for a 'label' event."
           },
           "cli_id": {
             "anyOf": [
@@ -11011,6 +11675,7 @@
               "share_invited",
               "share_removed",
               "notification",
+              "label",
               "changes_available"
             ],
             "title": "Upd Prop"
@@ -11833,6 +12498,29 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "ViaLabel": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          },
+          "permission": {
+            "$ref": "#/components/schemas/SharePermission"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "display_name",
+          "permission"
+        ],
+        "title": "ViaLabel"
       }
     },
     "securitySchemes": {

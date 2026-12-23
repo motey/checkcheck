@@ -15,9 +15,14 @@ from checkcheckserver.api.group_share_reconcile import (
     contributing_group,
     effective_group_level,
 )
-from checkcheckserver.api.label_share_reconcile import label_access_change
+from checkcheckserver.api.label_share_reconcile import (
+    LabelAccessChange,
+    label_access_change,
+)
 from checkcheckserver.config import Config
 from checkcheckserver.db.label_share import LabelShareCRUD
+from checkcheckserver.db.notification import NotificationCRUD, emit_notification
+from checkcheckserver.db.sync_notification import SyncNotifiationCRUD
 from checkcheckserver.db.user import User, UserCRUD
 from checkcheckserver.model.checklist import CheckList
 from checkcheckserver.model.checklist_collaborator import SharePermission
@@ -28,8 +33,44 @@ from checkcheckserver.model.label_share import (
     LabelShare,
     LabelShareStatus,
 )
+from checkcheckserver.model.notification import NotificationType
 
 config = Config()
+
+
+async def notify_new_recipients(
+    session: AsyncSession, label: Label, change: LabelAccessChange
+) -> None:
+    """Notify everybody the change gave the label to or invited to it: one notification
+    per label, whatever the number of cards. A new level alone is no news. Call it after
+    the ``label_access_change`` block."""
+    live = (LabelShareStatus.pending, LabelShareStatus.accepted)
+    news = {}
+    for user_id, (before, (now, _)) in change.shares.items():
+        was = before[0] if before else None
+        if now == LabelShareStatus.accepted and was != LabelShareStatus.accepted:
+            news[user_id] = NotificationType.label_shared
+        elif now == LabelShareStatus.pending and was not in live:
+            news[user_id] = NotificationType.label_invited
+    if not news:
+        return
+    label_id = label.id
+    owner = await session.get(User, label.owner_id)
+    payload = {
+        "actor_id": str(owner.id),
+        "actor_user_name": owner.user_name,
+        "actor_display_name": owner.display_name,
+        "label_name": label.display_name,
+    }
+    for user_id, type in news.items():
+        await emit_notification(
+            NotificationCRUD(session),
+            SyncNotifiationCRUD(session),
+            user_id=user_id,
+            type=type,
+            label_id=label_id,
+            payload=payload,
+        )
 
 
 async def stage_grant(
@@ -118,7 +159,7 @@ async def set_label_group_share(
     that to the current members. Returns ``{total, added, skipped}``."""
     crud = LabelShareCRUD(session)
     counts = {"total": 0, "added": 0, "skipped": 0}
-    async with label_access_change(session, label_id=label.id):
+    async with label_access_change(session, label_id=label.id) as change:
         row = await session.get(LabelGroupShare, (label.id, group))
         if permission is None:
             if row is not None:
@@ -144,6 +185,7 @@ async def set_label_group_share(
             outcome = await stage_group_access(session, label, user, group_shares)
             counts["total"] += 1
             counts["added" if outcome == "granted" else "skipped"] += 1
+    await notify_new_recipients(session, label, change)
     return counts
 
 
@@ -155,11 +197,12 @@ async def reconcile_user_label_groups(session: AsyncSession, user: User) -> None
         share.label_id for share in await crud.list_groups(groups=user.oidc_groups or [])
     } | {share.label_id for share in await crud.list_group_derived_for_user(user.id)}
     for label_id in label_ids:
-        async with label_access_change(session, label_id=label_id):
+        async with label_access_change(session, label_id=label_id) as change:
             label = await session.get(Label, label_id, populate_existing=True)
             if label.deleted_at is None:
                 group_shares = await crud.list_groups(label_id=label_id)
                 await stage_group_access(session, label, user, group_shares)
+        await notify_new_recipients(session, label, change)
 
 
 async def require_may_attach(

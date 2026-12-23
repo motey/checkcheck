@@ -19,7 +19,7 @@ class SyncNotification(BaseTable, table=True):
         default_factory=time.time,
     )
     cl_id: uuid.UUID = Field(
-        description="Checklist that has to be updated by the client"
+        description="Checklist that has to be updated by the client. The label for a 'label' event."
     )
     cli_id: Optional[uuid.UUID] = Field(
         default=None,
@@ -40,6 +40,10 @@ class SyncNotification(BaseTable, table=True):
         "share_invited",
         "share_removed",
         "notification",
+        # A label, or whom it is shared with, changed. `cl_id` is the id of the label.
+        # Goes to those whom no event about a card tells about the same change, because
+        # a label can be on no card at all.
+        "label",
         # WI-5 "changes available" poke. Emitted alongside every board-mutating
         # per-entity event above (never on its own). Carries server_seq; a
         # local-first client uses it as its single "pull GET /api/changes" signal.
