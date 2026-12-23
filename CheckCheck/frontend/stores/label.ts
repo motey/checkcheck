@@ -3,6 +3,31 @@ import { isLocalFirstEnabled } from "@/utils/localFirst";
 import { useOutbox } from "@/composables/useOutbox";
 import { checklistLabelAddOp, checklistLabelRemoveOp } from "@/utils/outboxOps";
 import { assertOnline } from "@/utils/connectivity";
+import { compareLabels } from "@/utils/labelRules";
+
+// The user's labels: own ones and ones others share with the user (`my_permission`,
+// `is_shared`, `owner_name`), in one order. What may be done with a shared label on a
+// card is in utils/labelRules.ts; its shares and invites are in stores/labelShare.ts and
+// stores/invite.ts.
+
+/** Show the label on the card, or refresh its chip. A new chip on the card of somebody
+ *  else is private (see `isPrivateChip`). */
+function putChip(card: CheckListType, label: LabelType): void {
+  const index = card.labels.findIndex((l) => l.id == label.id);
+  if (index !== -1) {
+    card.labels.splice(index, 1, label);
+    return;
+  }
+  card.labels.push(label);
+  if (card.my_permission !== "owner") card.private_label_ids?.push(label.id);
+}
+
+function takeChip(card: CheckListType, labelId: string): void {
+  const index = card.labels.findIndex((l) => l.id == labelId);
+  if (index !== -1) card.labels.splice(index, 1);
+  const privateIndex = card.private_label_ids?.indexOf(labelId) ?? -1;
+  if (privateIndex !== -1) card.private_label_ids.splice(privateIndex, 1);
+}
 
 export type CheckListLabelState = {
   labels: LabelType[];
@@ -52,12 +77,7 @@ export const useCheckListsLabelStore = defineStore("checkListLabelStore", {
           method: "put",
           path: { checklist_id: checkListId, label_id: labelId },
         });
-        const index = checklist.labels.findIndex((label) => label.id == labelId);
-        if (index !== -1) {
-          checklist.labels.splice(index, 1, fresh_label);
-        } else {
-          checklist.labels.push(fresh_label);
-        }
+        putChip(checklist, fresh_label);
       } catch (error) {
         console.error("Could not add label to checklist", error);
         throw error;
@@ -74,8 +94,7 @@ export const useCheckListsLabelStore = defineStore("checkListLabelStore", {
           method: "delete",
           path: { checklist_id: checkListId, label_id: labelId },
         });
-        const index = checklist.labels.findIndex((label) => label.id == labelId);
-        if (index !== -1) checklist.labels.splice(index, 1);
+        takeChip(checklist, labelId);
       } catch (error) {
         console.error("Could not remove label from checklist", error);
         throw error;
@@ -127,6 +146,7 @@ export const useCheckListsLabelStore = defineStore("checkListLabelStore", {
         throw error;
       }
     },
+    /** Own and shared labels together; the server keeps the order per user. */
     async sortLabels(orderedLabelIds: string[]) {
       // `orderedLabelIds` is the desired display order (top -> bottom). Labels
       // are displayed by descending sort_order (see _sort), while the backend
@@ -153,27 +173,21 @@ export const useCheckListsLabelStore = defineStore("checkListLabelStore", {
     // labels array, enqueued as a checklist⇄label association op (PUT/DELETE).
     // The op's entity is the (checklist, label) pair, so an attach-then-detach of
     // the same pair cancels in the outbox (WI-7 coalesce rule 2). Label CRUD
-    // (create/update/delete/sort) stays online — WI-12.
+    // (create/update/delete/sort) stays online (WI-12). The server can refuse either
+    // for a shared label; composables/useSyncNotices.ts then puts the card right.
     _localAddCheckListLabel(checkListId: string, labelId: string) {
       const checklist = useCheckListsStore().get(checkListId);
       const label = this.getLabel(labelId);
-      if (checklist && label) {
-        const index = checklist.labels.findIndex((l) => l.id == labelId);
-        if (index !== -1) checklist.labels.splice(index, 1, label);
-        else checklist.labels.push(label);
-      }
+      if (checklist && label) putChip(checklist, label);
       useOutbox().enqueue(checklistLabelAddOp(checkListId, labelId));
     },
     _localRemoveCheckListLabel(checkListId: string, labelId: string) {
       const checklist = useCheckListsStore().get(checkListId);
-      if (checklist) {
-        const index = checklist.labels.findIndex((l) => l.id == labelId);
-        if (index !== -1) checklist.labels.splice(index, 1);
-      }
+      if (checklist) takeChip(checklist, labelId);
       useOutbox().enqueue(checklistLabelRemoveOp(checkListId, labelId));
     },
     async _sort() {
-      this.labels.sort((a, b) => b.sort_order! - a.sort_order!);
+      this.labels.sort(compareLabels);
     },
   },
 });

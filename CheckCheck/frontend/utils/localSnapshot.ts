@@ -20,6 +20,9 @@ import { mergeDelta, type DeltaTarget, type ItemCountMaps } from "@/utils/deltaA
 import { clearOwnWrites, combineGuards, defaultEditGuard } from "@/utils/editGuard";
 import { emitSyncNotice } from "@/utils/syncNotices";
 import { beginSync, endSync } from "@/utils/syncStatus";
+import { compareLabels } from "@/utils/labelRules";
+import { emitLabelsChanged } from "@/utils/labelChanges";
+import { httpStatusOf } from "@/utils/outbox";
 import { useOutbox } from "@/composables/useOutbox";
 import { unsubscribePushLocally } from "@/utils/pushLifecycle";
 
@@ -377,7 +380,7 @@ async function rebuildFromFull(pinia: Pinia, res: ChangesResponseType): Promise<
   itemStore.total_backend_count_per_checklist = total;
   itemStore.total_backend_count_checked_per_checklist = checked;
   itemStore.total_backend_count_unchecked_per_checklist = unchecked;
-  labelStore.labels = [...res.labels].sort((a, b) => (b.sort_order ?? 0) - (a.sort_order ?? 0));
+  labelStore.labels = [...res.labels].sort(compareLabels);
 
   // Re-insert the offline-created cards the reset server doesn't know yet (B4).
   for (const card of survivingCards) {
@@ -442,8 +445,11 @@ async function pullAndApply(pinia: Pinia, opts?: { sinceSeq?: number }): Promise
       return false;
     }
 
+    const changedLabelIds = [...res.labels.map((l) => l.id), ...res.label_tombstones];
+
     if (res.full_resync) {
       await rebuildFromFull(pinia, res);
+      if (changedLabelIds.length) emitLabelsChanged(changedLabelIds);
       return true;
     }
 
@@ -468,6 +474,7 @@ async function pullAndApply(pinia: Pinia, opts?: { sinceSeq?: number }): Promise
     );
     if (previewTouched.length) schedulePreviewCountsRefresh(pinia, previewTouched);
     await writeCursor(res.next_cursor);
+    if (changedLabelIds.length) emitLabelsChanged(changedLabelIds);
 
     // Converged: the delta is empty and the cursor didn't advance past where we
     // started this page.
@@ -478,6 +485,55 @@ async function pullAndApply(pinia: Pinia, opts?: { sinceSeq?: number }): Promise
   // Ran the page bound without converging (write storm) — still a real,
   // server-reaching pull, so count it as synced; the next trigger catches up.
   return true;
+}
+
+/** Cards whose local state is known to be wrong although the server has no change to
+ *  report. Read again after the next pull that gets through. */
+const cardsToReload = new Set<string>();
+
+/** @returns false when a card could not be read; it is tried again with the next pull. */
+async function reloadMarkedCards(pinia: Pinia): Promise<boolean> {
+  const store = useCheckListsStore(pinia);
+  const listsWith = (id: string) =>
+    [store.checkLists, store.searchResults ?? []].filter((l) => l.some((c) => c.id === id));
+  for (const id of [...cardsToReload]) {
+    if (listsWith(id).length) {
+      const { $checkapi } = useNuxtApp();
+      let card: CheckListType;
+      try {
+        card = await $checkapi("/api/checklist/{checklist_id}", {
+          method: "get",
+          path: { checklist_id: id },
+          skipErrorToast: true,
+        });
+      } catch (err) {
+        // A card that is gone by now leaves with the delta.
+        if (![403, 404, 410].includes(httpStatusOf(err) ?? 0)) return false;
+        cardsToReload.delete(id);
+        continue;
+      }
+      const guard = combineGuards(defaultEditGuard, useOutbox().fieldGuard());
+      // Looked up again: the store may have replaced its lists meanwhile.
+      for (const checkLists of listsWith(id)) {
+        const delta = { checklists: [card] } as ChangesResponseType;
+        const { cardLevelChanged } = mergeDelta({ checkLists, items: {}, labels: [] }, delta, guard);
+        if (cardLevelChanged) scheduleCountsRefresh(pinia);
+      }
+    }
+    cardsToReload.delete(id);
+  }
+  return true;
+}
+
+/**
+ * Catch up and read one card again, for a queued write the server refused: nothing
+ * changed there, so no delta would take the optimistic change back. Goes through the
+ * same queue as the pulls, so an older answer never overwrites a newer one. Fields with
+ * a queued write keep their local value.
+ */
+export function reloadCard(pinia: Pinia, checkListId: string): Promise<boolean> {
+  cardsToReload.add(checkListId);
+  return applyDelta(pinia);
 }
 
 /**
@@ -499,7 +555,7 @@ export function applyDelta(pinia: Pinia, opts?: { sinceSeq?: number }): Promise<
       beginSync();
       let ok = false;
       try {
-        ok = await pullAndApply(pinia, opts);
+        ok = (await pullAndApply(pinia, opts)) && (await reloadMarkedCards(pinia));
       } finally {
         endSync(ok);
       }

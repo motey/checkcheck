@@ -353,6 +353,48 @@ def test_label_filter_ignores_chips_of_others(users):
     assert anna.board(label_id=label) == {}
 
 
+@requires_invite_off
+def test_cards_name_the_private_chips(users):
+    """`private_label_ids`: chips the caller attached to a card of somebody else. The
+    same on every route, whether the label is shared or not."""
+    anna, ben, cleo = users
+    label = anna.label()
+    mine, bens = anna.card(labels=[label]), ben.card()
+    ben.share_card(bens, anna, "edit")
+    anna.attach(bens, label)
+
+    def check(card, private, user=anna):
+        path = f"api/checklist/{card}"
+        board = {c["id"]: c for c in user.req("api/checklist", q={"limit": 200})["items"]}
+        feed = {c["id"]: c for c in user.req("api/changes", q={"since": 0})["checklists"]}
+        patched = user.req(path, "patch", b={"text": "x"})
+        for answer in (board[card], feed[card], user.req(path), patched):
+            assert [l["id"] for l in answer["labels"]] == [label]
+            assert answer["private_label_ids"] == private
+
+    check(mine, [])
+    check(bens, [label])
+    anna.share(label, cleo, "view")
+    check(mine, [])
+    check(bens, [label])
+    # Now the owner of the card puts it into the label.
+    anna.share(label, ben, "edit")
+    ben.attach(bens, label)
+    check(bens, [])
+    check(bens, [], ben)
+
+
+@requires_invite_off
+def test_card_answers_only_carry_the_labels_of_the_caller(users):
+    anna, ben, _ = users
+    card = anna.card(labels=[anna.label()])
+    anna.share_card(card, ben, "edit")
+    assert ben.req(f"api/checklist/{card}", "patch", b={"text": "x"})["labels"] == []
+    ben.attach(card, ben.label())
+    replay = anna.req("api/checklist", "post", b={"id": card, "name": "card"})
+    assert len(replay["labels"]) == 1 and replay["private_label_ids"] == []
+
+
 def test_anonymous_visitors_learn_nothing_about_label_owners(users):
     anna, ben, _ = users
     label = anna.label()

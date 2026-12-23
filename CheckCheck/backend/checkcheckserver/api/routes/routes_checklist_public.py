@@ -141,9 +141,7 @@ async def _public_card_response(
         checklist_id=checklist.id, user_id=scope_to_user_id
     )
     scope_position_to_caller(checklist, owner_position)
-    checklist.labels = await checklist_label_crud.list_labels_for_user(
-        checklist_id=checklist.id, user_id=scope_to_user_id
-    )
+    await checklist_label_crud.scope_labels_to_caller([checklist], scope_to_user_id)
     # For an anonymous caller this is the link's level and never "owner".
     attach_my_permission(checklist, my_level)
     return checklist

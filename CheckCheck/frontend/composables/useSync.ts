@@ -5,10 +5,13 @@ import { useCheckListsItemStore } from "@/stores/checklist_item";
 import { useShareStore } from "@/stores/share";
 import { useNotificationStore } from "@/stores/notification";
 import { useInviteStore } from "@/stores/invite";
+import { useLabelShareStore } from "@/stores/labelShare";
+import { useCheckListsLabelStore } from "@/stores/label";
 import { isLocalFirstEnabled } from "@/utils/localFirst";
 import { setConnectivity, probe, onConnectivityChange } from "@/utils/connectivity";
 import { applyDelta } from "@/utils/localSnapshot";
 import { setStreamLive } from "@/utils/syncStatus";
+import { onLabelsChanged } from "@/utils/labelChanges";
 
 export const useSync = createSharedComposable(() => {
   const pinia = useNuxtApp().$pinia as Pinia;
@@ -305,6 +308,14 @@ export const useSync = createSharedComposable(() => {
     "share_removed",
   ]);
 
+  // The same for a change that reaches this device through the delta only.
+  onLabelsChanged((labelIds) => {
+    const labelShareStore = useLabelShareStore(pinia);
+    for (const id of labelIds) labelShareStore.refreshIfOpen(id);
+    // An invite answered on another device.
+    if (inviteStore.pendingLabels.some((i) => labelIds.includes(i.label_id))) inviteStore.refreshLabelInvites();
+  });
+
   // Store touches that are NOT part of the /api/changes delta feed (shares,
   // invites, notifications stay online-only — WI-12). Driven by their SSE events
   // on both paths; the flag-on path calls this instead of the legacy board
@@ -319,6 +330,11 @@ export const useSync = createSharedComposable(() => {
         break;
       case "share_invited":
         inviteStore.refresh();
+        break;
+      case "label":
+        // The label itself comes with the delta, its shares and invites do not.
+        useLabelShareStore(pinia).refreshIfOpen(noti.cl_id);
+        inviteStore.refreshLabelInvites();
         break;
       case "notification":
         notificationStore.refreshUnread();
@@ -445,6 +461,12 @@ export const useSync = createSharedComposable(() => {
         // authed board SSE only — the anonymous /p/<token> viewer never reaches
         // here (it uses usePublicCard's own EventSource).
         inviteStore.refresh();
+        break;
+
+      case "label":
+        // `cl_id` is the id of the label.
+        useCheckListsLabelStore(pinia).fetchLabels();
+        handleSideChannel(noti);
         break;
 
       case "notification":

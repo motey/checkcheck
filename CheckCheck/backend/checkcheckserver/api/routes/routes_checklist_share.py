@@ -773,9 +773,7 @@ async def accept_invite(
         checklist_id=checklist_id, user_id=current_user.id
     )
     scope_position_to_caller(checklist, user_position)
-    checklist.labels = await checklist_label_crud.list_labels_for_user(
-        checklist_id=checklist_id, user_id=current_user.id
-    )
+    await checklist_label_crud.scope_labels_to_caller([checklist], current_user.id)
     # Just accepted -> the caller now holds at least the invite's granted level.
     attach_my_permission(checklist, collab.permission)
     return checklist

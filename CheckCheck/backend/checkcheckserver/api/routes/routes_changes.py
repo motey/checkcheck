@@ -130,18 +130,13 @@ async def get_changes(
     )
     # Per-user labels + effective permission, batched like the grid route. The
     # eager-loaded (unscoped) labels are replaced with the caller's own set.
-    labels_by_checklist = (
-        await checklist_label_crud.list_labels_for_user_by_checklist(
-            checklist_ids=list(card_ids_to_emit), user_id=user_id
-        )
-    )
+    await checklist_label_crud.scope_labels_to_caller(checklists, user_id)
     collaborator_permissions = (
         await checklist_collaborator_crud.permissions_for_user_by_checklist(
             checklist_ids=list(card_ids_to_emit), user_id=user_id
         )
     )
     for checklist in checklists:
-        checklist.labels = labels_by_checklist.get(checklist.id, [])
         if checklist.owner_id == user_id:
             attach_my_permission(checklist, ChecklistAccessLevel.owner)
         else:

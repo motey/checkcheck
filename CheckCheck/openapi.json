@@ -8561,6 +8561,15 @@
             },
             "type": "array",
             "title": "Labels"
+          },
+          "private_label_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Private Label Ids",
+            "description": "Those of `labels` that only the caller sees on this card, also when the label is shared: the caller attached them, the owner of the card did not. Always empty on the caller's own cards."
           }
         },
         "type": "object",
@@ -8571,7 +8580,8 @@
           "my_permission",
           "color",
           "position",
-          "labels"
+          "labels",
+          "private_label_ids"
         ],
         "title": "CheckListApiWithSubObj"
       },

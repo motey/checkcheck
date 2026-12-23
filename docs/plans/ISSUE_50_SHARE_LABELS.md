@@ -1,8 +1,8 @@
 # Issue #50: share labels with users and groups
 
 Branch: `feat/issue-50-share-labels`, stacked on `feat/issue-45-headings` (migration `0022`
-follows `0021`). Status: approved 2026-12-23. Packages 1 (own branch, PR #55), 2, 3
-and 4 are done, package 5 is next.
+follows `0021`). Status: approved 2026-12-23. Packages 1 (own branch, PR #55), 2, 3,
+4 and 5 are done, package 6 is next.
 
 ## Rules
 
@@ -206,6 +206,30 @@ Existing answers for `card_shared` and `card_invited` apply to them.
    it says "Update on a list"), and labels in the text of the "share" row. The link of an invite
    leads to a filter for a label the user does not have yet.
 5. **Frontend, data:** label and share stores, delta, outbox, card copy.
+   **Done 2026-12-24.** How it works:
+   * `utils/labelRules.ts` is the one place for the rules in the app: `mayAttachLabel`,
+     `mayRemoveLabel`, `isPrivateChip`, `labelsForCopy`, and the order of own and shared
+     labels. The stores do not enforce them: the server decides, the label picker of
+     package 6 offers only what they allow.
+   * New API field, agreed with Tim: `private_label_ids` on every card, the chips only the
+     caller sees because the owner of the card did not attach the label. It does not depend on
+     whether the label is shared, so nothing has to be sent again when sharing starts.
+     `ChecklistLabelCRUD.scope_labels_to_caller` sets it together with `labels` on every route.
+     This also closed an old leak: the answer to `PATCH /checklist/{id}` (and to a repeated
+     create) contained the labels of all collaborators.
+   * Label shares are in `stores/labelShare.ts`, label invites next to the card invites in
+     `stores/invite.ts` (`pendingLabels`, `refreshLabelInvites`, `acceptLabel`,
+     `declineLabel`). User search and own groups stay in `stores/share.ts`.
+   * The event `label` refreshes the open label shares and the invites. Labels in the delta do
+     the same (`utils/labelChanges.ts`), because whoever is poked for a card gets no `label`
+     event for that change.
+   * A label in the delta also refreshes its chips on the cards, they are copies of the label.
+   * A refused attach or removal shows a notice and calls `reloadCard` in
+     `utils/localSnapshot.ts`. It reads the card again in the queue of the delta pulls, keeps
+     fields that still wait in the outbox, and tries again with the next pull if it fails.
+
+   Left for package 6: call `refreshLabelInvites` when the app starts (`NotificationBell.vue`
+   does it for card invites) and `setOpen` of the label share store from the dialog.
 6. **Frontend, interface.**
 7. **Docs and full test run:** CHANGELOG, README, `SYNC_PROTOCOL.md`, seed data.
 

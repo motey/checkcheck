@@ -134,12 +134,9 @@ async def list_checklists(
     # labels on a shared card, so scope each card's labels to the caller. Done
     # after every query above so the in-memory reassignment never triggers an
     # autoflush (it is never committed).
-    labels_by_checklist = await checklist_label_crud.list_labels_for_user_by_checklist(
-        checklist_ids=[cl.id for cl in result_checklist_items],
-        user_id=current_user.id,
+    await checklist_label_crud.scope_labels_to_caller(
+        result_checklist_items, current_user.id
     )
-    for checklist in result_checklist_items:
-        checklist.labels = labels_by_checklist.get(checklist.id, [])
     # Attach the caller's effective permission (P0.1) so the client can gate
     # owner-only / collaborator UI. A listed card is one the caller owns or is an
     # accepted collaborator on (pending invites have no position, so never list);
@@ -184,6 +181,7 @@ async def create_checklist(
         CheckListPositionCRUD.get_crud
     ),
     checklist_crud: CheckListCRUD = Depends(CheckListCRUD.get_crud),
+    checklist_label_crud: ChecklistLabelCRUD = Depends(ChecklistLabelCRUD.get_crud),
     sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
 ) -> CheckListApiWithSubObj:
     # Idempotent create (WI-3): a client may supply the card's UUID so an outbox
@@ -216,6 +214,9 @@ async def create_checklist(
             )
             scope_position_to_caller(existing, user_position)
             attach_my_permission(existing, ChecklistAccessLevel.owner)
+            await checklist_label_crud.scope_labels_to_caller(
+                [existing], current_user.id
+            )
             return existing
     # Compute the grid index BEFORE staging (this reads the caller's current last
     # position). Done first so the checklist + position can then be staged and
@@ -263,6 +264,7 @@ async def create_checklist(
     checklist_db.position = index
     # The creator is always the owner.
     attach_my_permission(checklist_db, ChecklistAccessLevel.owner)
+    await checklist_label_crud.scope_labels_to_caller([checklist_db], current_user.id)
     await sync_crud.create(SyncNotification(cl_id=checklist_db.id, upd_prop="checklist_created"))
     return checklist_db
 
@@ -329,9 +331,7 @@ async def get_checklist(
     # Labels are per-user; the ORM relationship returns every collaborator's
     # labels, so scope them to the caller before returning. Done last so no
     # query runs after the in-memory reassignment (which is never committed).
-    checklist.labels = await checklist_label_crud.list_labels_for_user(
-        checklist_id=checklist_id, user_id=current_user.id
-    )
+    await checklist_label_crud.scope_labels_to_caller([checklist], current_user.id)
     attach_my_permission(checklist, checklist_access.permission_level())
     return checklist
 
@@ -351,6 +351,7 @@ async def update_checklist(
     checklist_position_crud: CheckListPositionCRUD = Depends(
         CheckListPositionCRUD.get_crud
     ),
+    checklist_label_crud: ChecklistLabelCRUD = Depends(ChecklistLabelCRUD.get_crud),
     sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
     current_user: User = Depends(get_current_user),
 ) -> CheckListApiWithSubObj:
@@ -371,6 +372,7 @@ async def update_checklist(
     )
     scope_position_to_caller(result, user_position)
     attach_my_permission(result, checklist_access.permission_level())
+    await checklist_label_crud.scope_labels_to_caller([result], current_user.id)
     await sync_crud.create(SyncNotification(cl_id=checklist_id, upd_prop="checklist"))
     return result
 

@@ -14,6 +14,7 @@
 
 import { noopEditGuard, type EditGuard, type EditGuardField } from "@/utils/editGuard";
 import { countItems, isHeading } from "@/utils/itemTree";
+import { compareLabels } from "@/utils/labelRules";
 
 /** The store slices a delta folds into. Backed by live Pinia state in the app. */
 export interface DeltaTarget {
@@ -177,10 +178,14 @@ export function mergeDelta(
     const idx = target.labels.findIndex((l) => l.id === incoming.id);
     if (idx !== -1) target.labels.splice(idx, 1, incoming);
     else target.labels.push(incoming);
+    // The chips are copies of the label, and a changed level or a label that is shared
+    // now does not send the cards again.
+    for (const card of target.checkLists) {
+      const cIdx = card.labels?.findIndex((l) => l.id === incoming.id) ?? -1;
+      if (cIdx !== -1) card.labels!.splice(cIdx, 1, incoming);
+    }
   }
-  if (delta.labels?.length) {
-    target.labels.sort((a, b) => (b.sort_order ?? 0) - (a.sort_order ?? 0));
-  }
+  if (delta.labels?.length) target.labels.sort(compareLabels);
 
   // ── 4. Removals: checklist tombstones + revoked access (§7) ────────────────
   for (const id of [...(delta.checklist_tombstones ?? []), ...(delta.removed_checklist_ids ?? [])]) {
@@ -215,6 +220,8 @@ export function mergeDelta(
   }
 
   // ── 6. Label tombstones ────────────────────────────────────────────────────
+  // Deleted labels and labels no longer shared with the user. The list can name labels
+  // this device never had (a declined invite), those change nothing.
   for (const id of delta.label_tombstones ?? []) {
     const sid = String(id);
     const idx = target.labels.findIndex((l) => l.id === sid);
@@ -276,7 +283,10 @@ function preserveChecklistFields(
   keep("name", incoming.name !== existing.name, () => (merged.name = existing.name));
   keep("text", incoming.text !== existing.text, () => (merged.text = existing.text));
   keep("color_id", incoming.color_id !== existing.color_id, () => (merged.color_id = existing.color_id));
-  keep("labels", labelIdsDiffer(existing.labels, incoming.labels), () => (merged.labels = existing.labels));
+  keep("labels", labelIdsDiffer(existing.labels, incoming.labels), () => {
+    merged.labels = existing.labels;
+    merged.private_label_ids = existing.private_label_ids;
+  });
   if (merged.position && existing.position) {
     keep(
       "position.index",

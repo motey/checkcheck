@@ -78,6 +78,9 @@ declare global {
     type GroupShareReadType = components["schemas"]["GroupShareRead"]
     type TransferOwnershipResultType = components["schemas"]["TransferOwnershipResult"]
     type InviteReadType = components["schemas"]["InviteRead"]
+    // Shared labels (group shares use the types above)
+    type LabelShareReadType = components["schemas"]["LabelShareRead"]
+    type LabelInviteReadType = components["schemas"]["LabelInviteRead"]
     type NotificationReadType = components["schemas"]["NotificationRead"]
     type NotificationType = components["schemas"]["NotificationType"]
     type UnreadCountResultType = components["schemas"]["UnreadCountResult"]

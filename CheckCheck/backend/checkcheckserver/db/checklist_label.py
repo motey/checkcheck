@@ -7,6 +7,7 @@ from typing import (
     Annotated,
     Tuple,
     Dict,
+    Iterable,
 )
 from pydantic import validate_email, validator, StringConstraints, PositiveInt
 from pydantic_core import PydanticCustomError
@@ -91,6 +92,36 @@ class ChecklistLabelCRUD(
         for checklist_id, label in sorted(rows, key=lambda row: label_order(row[1])):
             grouped.setdefault(checklist_id, []).append(label)
         return grouped
+
+    async def scope_labels_to_caller(
+        self, checklists: Iterable[CheckList], user_id: uuid.UUID
+    ) -> None:
+        """Replace the unscoped labels of loaded cards with the ones the caller sees, and
+        set ``private_label_ids`` of ``CheckListApiWithSubObj``. Every route that returns
+        a card needs this.
+
+        For serialisation only and never written: the ``labels`` relationship is
+        ``viewonly``, ``private_label_ids`` is no column and goes into the instance
+        ``__dict__`` (see ``attach_my_permission``)."""
+        checklists = list(checklists)
+        ids = [checklist.id for checklist in checklists]
+        labels = await self.list_labels_for_user_by_checklist(ids, user_id)
+        owner_links = await self.session.exec(
+            select(CheckListLabel.checklist_id, CheckListLabel.label_id)
+            .join(CheckList, col(CheckList.id) == CheckListLabel.checklist_id)
+            .where(
+                col(CheckListLabel.checklist_id).in_(ids),
+                CheckListLabel.user_id == CheckList.owner_id,
+            )
+        )
+        by_owner = set(owner_links.all())
+        for checklist in checklists:
+            checklist.labels = labels.get(checklist.id, [])
+            checklist.__dict__["private_label_ids"] = [
+                label.id
+                for label in checklist.labels
+                if (checklist.id, label.id) not in by_owner
+            ]
 
     async def list_checklist_ids_for_label(
         self,

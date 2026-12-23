@@ -295,7 +295,5 @@ async def load_copy_response(
     scope_position_to_caller(card, user_position)
     attach_my_permission(card, ChecklistAccessLevel.owner)
     # Last, so no query runs after the in-memory reassignment (never committed).
-    card.labels = await checklist_label_crud.list_labels_for_user(
-        checklist_id=checklist_id, user_id=user_id
-    )
+    await checklist_label_crud.scope_labels_to_caller([card], user_id)
     return card

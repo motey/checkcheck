@@ -24,6 +24,7 @@
 import { Decimal } from "decimal.js";
 import { fractionalIndexBetween } from "@/utils/outboxOps";
 import { buildItemTree, isHeading } from "@/utils/itemTree";
+import { labelsForCopy } from "@/utils/labelRules";
 
 export type CardCopyMode = "duplicate" | "move_checked";
 
@@ -146,9 +147,8 @@ export function planCardCopy(mode: CardCopyMode, source: CardCopySource, opts: C
       checked_items_collapsed: false,
       updated_at: opts.now,
     },
-    // The board holds the caller's own labels per card, which is exactly what
-    // the server copies.
-    labels: [...(src.labels ?? [])],
+    labels: labelsForCopy(src),
+    private_label_ids: [],
   } as CheckListType;
 
   return {

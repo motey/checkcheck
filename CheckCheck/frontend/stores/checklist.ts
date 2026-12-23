@@ -591,6 +591,7 @@ export const useCheckListsStore = defineStore("checkList", {
           updated_at: now,
         },
         labels: [],
+        private_label_ids: [],
       } as CheckListType;
       // A brand-new card starts with an empty, fully-loaded item list so the
       // board renders it without the (offline-failing) refetch the online path
