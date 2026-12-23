@@ -105,6 +105,35 @@ test.describe("label filter", () => {
     await expect(page).not.toHaveURL(new RegExp(`label=${label.id}`), { timeout: 3_000 });
     await expect(page.getByText(noLabelName, { exact: true })).toBeVisible({ timeout: 3_000 });
   });
+
+  for (const offline of [false, true]) {
+    test(`a card created ${offline ? "offline " : ""}on the filtered board gets the label`, async ({ page, context }) => {
+      const label = await apiPost(page, "/api/label", { display_name: `New-${Date.now()}` });
+      cleanupLabels.push(label.id);
+
+      await page.goto(`/?label=${label.id}`);
+      await expect(page.locator("aside").getByText(label.display_name, { exact: true })).toBeVisible();
+      if (offline) await context.setOffline(true);
+
+      await page.getByTestId("new-card-button").click();
+      await expect(page).toHaveURL(new RegExp(`/card/[0-9a-f-]+\\?label=${label.id}`));
+      const cardId = new URL(page.url()).pathname.split("/").pop()!;
+      cleanupChecklists.push(cardId);
+
+      // Closing the editor leaves the card on the filtered board.
+      await page.keyboard.press("Escape");
+      await expect(page).toHaveURL(new RegExp(`/\\?label=${label.id}`));
+      await expect(page.locator(`[data-testid=checklist-board] [data-card-id="${cardId}"]`)).toBeVisible();
+
+      if (offline) await context.setOffline(false);
+      await expect
+        .poll(async () => {
+          const res = await page.request.get(`/api/checklist/${cardId}/label`);
+          return res.ok() ? (await res.json()).map((l: { id: string }) => l.id) : [];
+        }, { timeout: 8_000 })
+        .toEqual([label.id]);
+    });
+  }
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
