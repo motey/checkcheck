@@ -37,6 +37,11 @@ class SharePermission(str, enum.Enum):
     check = "check"  # toggle item checked-state, but no content edits
     edit = "edit"  # full edit of the card and its items
 
+    @property
+    def rank(self) -> int:
+        """Position on the ladder, a higher level includes the lower ones."""
+        return ("view", "check", "edit").index(self.value)
+
 
 class ShareStatus(str, enum.Enum):
     """Lifecycle of a share grant. With ``SHARING_REQUIRE_INVITE_ACCEPT`` off
@@ -135,9 +140,7 @@ class CheckListCollaborator(CheckListCollaboratorCreate, table=True):
         if self.label_permission is not None:
             live.append(self.label_permission)
         if live:
-            # SharePermission is declared from the lowest to the highest level.
-            ladder = list(SharePermission)
-            self.permission = max(live, key=lambda p: ladder.index(SharePermission(p)))
+            self.permission = max(live, key=lambda p: SharePermission(p).rank)
             self.status = ShareStatus.accepted
             return True
         if self.direct_status is not None:

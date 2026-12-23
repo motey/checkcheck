@@ -37,6 +37,7 @@ from checkcheckserver.api.access import permission_at_least
 from checkcheckserver.model.checklist import CheckList
 from checkcheckserver.model.checklist_collaborator import SharePermission, ShareStatus
 from checkcheckserver.model.checklist_group_share import CheckListGroupShare
+from checkcheckserver.model.label_share import LabelGroupShare
 from checkcheckserver.db.user import User, UserCRUD
 from checkcheckserver.db.checklist import CheckListCRUD
 from checkcheckserver.db.checklist_collaborator import CheckListCollaboratorCRUD
@@ -59,11 +60,11 @@ def _max_permission(perms: Sequence[SharePermission]) -> Optional[SharePermissio
     return best
 
 
-def _effective_group_level(
+def effective_group_level(
     user: User,
-    shares_on_checklist: Sequence[CheckListGroupShare],
+    shares_on_checklist: Sequence[CheckListGroupShare | LabelGroupShare],
 ) -> Optional[SharePermission]:
-    """The level a user would get purely from group shares on one checklist: the
+    """The level a user would get purely from group shares on one card or label: the
     max over every share whose group is in the user's current OIDC groups. None if
     no group share applies to them."""
     user_groups = set(user.oidc_groups or [])
@@ -73,9 +74,9 @@ def _effective_group_level(
     return _max_permission([s.permission for s in matching])
 
 
-def _contributing_group(
+def contributing_group(
     user: User,
-    shares_on_checklist: Sequence[CheckListGroupShare],
+    shares_on_checklist: Sequence[CheckListGroupShare | LabelGroupShare],
     level: SharePermission,
 ) -> Optional[str]:
     """A group in the user's set whose share grants exactly ``level`` — stored on
@@ -142,7 +143,7 @@ async def _reconcile_pair(
     if existing is not None and existing.via_group is None:
         return "unchanged"
 
-    level = _effective_group_level(user, shares_on_checklist)
+    level = effective_group_level(user, shares_on_checklist)
 
     if level is None:
         # No group grants this user access any more. Remove a stale group-derived
@@ -178,7 +179,7 @@ async def _reconcile_pair(
         checklist_position_crud=checklist_position_crud,
         sync_crud=sync_crud,
         notification_crud=notification_crud,
-        via_group=_contributing_group(user, shares_on_checklist, level),
+        via_group=contributing_group(user, shares_on_checklist, level),
     )
     return "instant" if instant else "invited"
 

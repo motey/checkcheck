@@ -29,6 +29,9 @@ from checkcheckserver.model.checklist_color_scheme import (
 
 from checkcheckserver.model.checklist_label import CheckListLabel, CheckListLabelCreate
 from checkcheckserver.model.label import Label
+from checkcheckserver.model.checklist import CheckList
+from checkcheckserver.db.label import label_order
+from checkcheckserver.db.label_share import LabelShareCRUD, visible_link
 
 from checkcheckserver.db._base_crud import create_crud_base
 from checkcheckserver.api.paginator import QueryParamsInterface
@@ -47,56 +50,19 @@ class ChecklistLabelCRUD(
     )
 ):
 
-    @staticmethod
-    def _label_order():
-        """Deterministic label order shared by every listing query.
-
-        Without an explicit ORDER BY the database returns rows in an unspecified
-        order that can change between fetches, so a card's label chips would
-        reshuffle on any refetch (e.g. toggling "Separate checked items"). We
-        sort by the per-user ``sort_order`` first — descending, to match the
-        sidebar/label-editor order (``LabelCRUD.list`` uses ``desc(sort_order)``)
-        so chips on a card read in the same order the user arranged them there.
-        Labels the user hasn't ordered (NULL) go last, then fall back to name and
-        id so the order is fully stable even for ties.
-        """
-        return (
-            col(Label.sort_order).desc().nulls_last(),
-            col(Label.display_name).asc(),
-            col(Label.id).asc(),
-        )
-
     async def list_labels_for_user(
         self,
         checklist_id: uuid.UUID,
         user_id: uuid.UUID,
     ) -> List[Label]:
-        """Labels a single user has attached to a checklist.
+        """The label chips one user sees on a card, see ``visible_link``.
 
-        Labels are a per-user organisational layer: each ``CheckListLabel`` row
-        carries the ``user_id`` of whoever attached it. The ``CheckList.labels``
-        ORM relationship goes through the link table without that user dimension,
-        so reading it on a shared card returns *every* collaborator's labels.
-        Callers that render a card for one viewer must use this instead to avoid
-        leaking other users' private labels.
+        The ``CheckList.labels`` ORM relationship knows no users, reading it on a shared
+        card returns *every* collaborator's labels. Callers that render a card for one
+        viewer must use this instead to avoid leaking other users' private labels.
         """
-        query = (
-            select(Label)
-            .join(CheckListLabel, CheckListLabel.label_id == Label.id)
-            .where(
-                and_(
-                    CheckListLabel.checklist_id == checklist_id,
-                    CheckListLabel.user_id == user_id,
-                    # Mask chips whose label was tombstoned (WI-2). The link row is
-                    # a hard-delete-on-remove per-user association and is left in
-                    # place when the label itself is soft-deleted, so filter here.
-                    col(Label.deleted_at).is_(None),
-                )
-            )
-            .order_by(*self._label_order())
-        )
-        results = await self.session.exec(query)
-        return results.unique().all()
+        grouped = await self.list_labels_for_user_by_checklist([checklist_id], user_id)
+        return grouped.get(checklist_id, [])
 
     async def list_labels_for_user_by_checklist(
         self,
@@ -104,24 +70,25 @@ class ChecklistLabelCRUD(
         user_id: uuid.UUID,
     ) -> Dict[uuid.UUID, List[Label]]:
         """Same as ``list_labels_for_user`` but for many checklists at once,
-        grouped by checklist id — for the grid listing."""
+        grouped by checklist id, for the grid listing."""
         if not checklist_ids:
             return {}
         query = (
             select(CheckListLabel.checklist_id, Label)
-            .join(CheckListLabel, CheckListLabel.label_id == Label.id)
+            .join(Label, col(Label.id) == CheckListLabel.label_id)
+            .join(CheckList, col(CheckList.id) == CheckListLabel.checklist_id)
             .where(
-                and_(
-                    col(CheckListLabel.checklist_id).in_(checklist_ids),
-                    CheckListLabel.user_id == user_id,
-                    col(Label.deleted_at).is_(None),
-                )
+                col(CheckListLabel.checklist_id).in_(checklist_ids),
+                visible_link(user_id),
             )
-            .order_by(*self._label_order())
         )
-        results = await self.session.exec(query)
+        rows = (await self.session.exec(query)).unique().all()
+        await LabelShareCRUD(self.session).scope_labels_to_user(
+            [label for _, label in rows], user_id
+        )
         grouped: Dict[uuid.UUID, List[Label]] = {}
-        for checklist_id, label in results.unique().all():
+        # Sorted here because the order of a shared label is the user's own.
+        for checklist_id, label in sorted(rows, key=lambda row: label_order(row[1])):
             grouped.setdefault(checklist_id, []).append(label)
         return grouped
 

@@ -1,8 +1,8 @@
 # Issue #50: share labels with users and groups
 
 Branch: `feat/issue-50-share-labels`, stacked on `feat/issue-45-headings` (migration `0022`
-follows `0021`). Status: approved 2026-12-23. Packages 1 (own branch, PR #55) and 2 are
-done, package 3 is next.
+follows `0021`). Status: approved 2026-12-23. Packages 1 (own branch, PR #55), 2 and
+3 are done, package 4 is next.
 
 ## Rules
 
@@ -166,11 +166,25 @@ Existing answers for `card_shared` and `card_invited` apply to them.
    **Done 2026-12-23.** `CheckListCollaborator.combine_sources` computes `permission` and
    `status`; `CheckListCollaboratorCRUD` changes a source and calls it under a row lock.
    `share_ops.remove_user_access(source=...)` ends one source and handles the board
-   position. Left for package 3: a CRUD method that sets the label part (the tests write it
-   directly), and the downgrade of `0022`, which today would turn label access into a
-   direct share.
+   position.
 3. **Backend, label shares:** tables, reconciler, endpoints, invites, groups, transfer,
    copy, visibility queries.
+   **Done 2026-12-23.** How it works:
+   * `label_access_change(session, checklist_ids=..., label_id=...)` in
+     `api/label_share_reconcile.py` wraps every change of a source. Source change and
+     resulting access are committed together. On Postgres one advisory lock
+     (`lock_access_changes`) lets access changes through one at a time, so a revoke and an
+     attach at the same moment leave nothing behind.
+   * `visible_link` in `db/label_share.py` is the one rule for chips, label filter and counts.
+   * A copy of a card on which the caller has only a **private** chip of a shared label does
+     not get that label: the copy would share content that the source does not (follows from
+     decisions 1 and 2).
+   * Removing a chip that comes from the card owner's link is refused with 403.
+   * Live events: one `changes_available` per change with everybody affected, no event per
+     card. A change without any card reaches nobody yet.
+
+   Left for package 4: the feed's `labels` and `label_tombstones` (only own labels so far),
+   the `label` event, a poke to the recipients when a label is renamed, notifications.
 4. **Backend, feed and notifications**, `openapi.json` and frontend types.
 5. **Frontend, data:** label and share stores, delta, outbox, card copy.
 6. **Frontend, interface.**

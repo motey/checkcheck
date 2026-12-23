@@ -1,0 +1,222 @@
+"""Share a label with users and OIDC groups (issue #50).
+
+The functions named ``stage_*`` only change the source rows and belong inside a
+``label_access_change`` block, which derives the access to the cards from them.
+"""
+
+import uuid
+from typing import Optional, Sequence
+
+from fastapi import HTTPException, status
+from sqlmodel import delete
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+from checkcheckserver.api.group_share_reconcile import (
+    contributing_group,
+    effective_group_level,
+)
+from checkcheckserver.api.label_share_reconcile import label_access_change
+from checkcheckserver.config import Config
+from checkcheckserver.db.label_share import LabelShareCRUD
+from checkcheckserver.db.user import User, UserCRUD
+from checkcheckserver.model.checklist import CheckList
+from checkcheckserver.model.checklist_collaborator import SharePermission
+from checkcheckserver.model.checklist_label import CheckListLabel
+from checkcheckserver.model.label import Label
+from checkcheckserver.model.label_share import (
+    LabelGroupShare,
+    LabelShare,
+    LabelShareStatus,
+)
+
+config = Config()
+
+
+async def stage_grant(
+    session: AsyncSession,
+    label_id: uuid.UUID,
+    user_id: uuid.UUID,
+    permission: SharePermission,
+    via_group: Optional[str] = None,
+) -> LabelShare:
+    """Share the label with one user, or change the level. Follows the rules of card
+    shares: with ``SHARING_REQUIRE_INVITE_ACCEPT`` everybody who has not accepted yet
+    gets a (new) invite, live access is never put back to one."""
+    crud = LabelShareCRUD(session)
+    share = await crud.get_one(label_id, user_id)
+    if share is None:
+        share = LabelShare(label_id=label_id, user_id=user_id)
+    if share.status != LabelShareStatus.accepted:
+        share.sort_order = await crud.next_sort_order(user_id)
+        share.status = (
+            LabelShareStatus.pending
+            if config.SHARING_REQUIRE_INVITE_ACCEPT
+            else LabelShareStatus.accepted
+        )
+    share.permission = permission
+    share.via_group = via_group
+    session.add(share)
+    return share
+
+
+async def stage_end(session: AsyncSession, share: LabelShare) -> None:
+    """End a share (revoked, left, label deleted). The recipient's own cards leave the
+    label."""
+    share.status = LabelShareStatus.ended
+    share.via_group = None
+    session.add(share)
+    await session.exec(
+        delete(CheckListLabel).where(
+            CheckListLabel.label_id == share.label_id,
+            CheckListLabel.user_id == share.user_id,
+        )
+    )
+
+
+async def stage_group_access(
+    session: AsyncSession,
+    label: Label,
+    user: User,
+    group_shares: Sequence[LabelGroupShare],
+) -> str:
+    """Make the group-derived share of one user match the group shares of the label.
+    An individual share wins and is left alone. Returns "granted", "ended" or
+    "unchanged"."""
+    if user.id == label.owner_id:
+        return "unchanged"
+    share = await LabelShareCRUD(session).get_one(label.id, user.id)
+    if share is not None and share.status == LabelShareStatus.ended:
+        share = None
+    if share is not None and share.via_group is None:
+        return "unchanged"
+    level = effective_group_level(user, group_shares)
+    if level is None:
+        if share is None:
+            return "unchanged"
+        await stage_end(session, share)
+        return "ended"
+    if share is not None and share.permission == level:
+        return "unchanged"
+    await stage_grant(
+        session,
+        label.id,
+        user.id,
+        level,
+        via_group=contributing_group(user, group_shares, level),
+    )
+    return "granted"
+
+
+async def set_label_group_share(
+    session: AsyncSession,
+    label: Label,
+    group: str,
+    permission: Optional[SharePermission],
+    created_by: uuid.UUID,
+) -> dict:
+    """Share the label with a group, change the level, or end it (``None``), and apply
+    that to the current members. Returns ``{total, added, skipped}``."""
+    crud = LabelShareCRUD(session)
+    counts = {"total": 0, "added": 0, "skipped": 0}
+    async with label_access_change(session, label_id=label.id):
+        row = await session.get(LabelGroupShare, (label.id, group))
+        if permission is None:
+            if row is not None:
+                await session.delete(row)
+        else:
+            row = row or LabelGroupShare(
+                label_id=label.id, group=group, created_by=created_by
+            )
+            row.permission = permission
+            session.add(row)
+        await session.flush()
+        group_shares = await crud.list_groups(label_id=label.id)
+        users = UserCRUD(session)
+        members = {user.id: user for user in await users.find_by_oidc_group(group)}
+        # Also those who got the label through the group and are no longer in it.
+        for share in await crud.list_for_label(label.id):
+            if share.via_group == group and share.user_id not in members:
+                user = await users.get(share.user_id, show_deactivated=True)
+                members[user.id] = user
+        for user in members.values():
+            if user.id == label.owner_id:
+                continue
+            outcome = await stage_group_access(session, label, user, group_shares)
+            counts["total"] += 1
+            counts["added" if outcome == "granted" else "skipped"] += 1
+    return counts
+
+
+async def reconcile_user_label_groups(session: AsyncSession, user: User) -> None:
+    """After a login with changed OIDC groups: grant labels shared with the groups the
+    user is in now, and end the ones that came from groups they left."""
+    crud = LabelShareCRUD(session)
+    label_ids = {
+        share.label_id for share in await crud.list_groups(groups=user.oidc_groups or [])
+    } | {share.label_id for share in await crud.list_group_derived_for_user(user.id)}
+    for label_id in label_ids:
+        async with label_access_change(session, label_id=label_id):
+            label = await session.get(Label, label_id, populate_existing=True)
+            if label.deleted_at is None:
+                group_shares = await crud.list_groups(label_id=label_id)
+                await stage_group_access(session, label, user, group_shares)
+
+
+async def require_may_attach(
+    session: AsyncSession, label: Label, card: CheckList, user_id: uuid.UUID
+) -> None:
+    """Refuse (403) to attach a shared label where that is not allowed: only the owner
+    of a card can put it into a shared label, and only if they own the label or have it
+    with 'edit'. The caller must already know that the user has the label."""
+    crud = LabelShareCRUD(session)
+    if not await crud.shared_label_ids([label.id]):
+        return
+    if card.owner_id != user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This label is shared. Only the owner of a card can add the card to it.",
+        )
+    if label.owner_id == user_id:
+        return
+    share = await crud.get_one(label.id, user_id)
+    if share is None or share.permission != SharePermission.edit:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This label is shared with you without the right to add cards.",
+        )
+
+
+async def stage_transfer_labels(
+    session: AsyncSession,
+    checklist_id: uuid.UUID,
+    old_owner_id: uuid.UUID,
+    new_owner_id: uuid.UUID,
+) -> None:
+    """The card changes its owner: it stays in those shared labels the new owner also
+    has, and leaves the others. Labels that are not shared stay a private chip of the
+    old owner."""
+    crud = LabelShareCRUD(session)
+    links = {
+        link.label_id: link
+        for link in await crud.list_links(checklist_id, old_owner_id)
+    }
+    for label_id in await crud.shared_label_ids(links):
+        label = links[label_id].label
+        share = await crud.get_one(label_id, new_owner_id)
+        is_member = label.owner_id == new_owner_id or (
+            share is not None and share.status == LabelShareStatus.accepted
+        )
+        await session.exec(
+            delete(CheckListLabel).where(
+                CheckListLabel.checklist_id == checklist_id,
+                CheckListLabel.label_id == label_id,
+                CheckListLabel.user_id == old_owner_id,
+            )
+        )
+        key = (checklist_id, label_id, new_owner_id)
+        if is_member and await session.get(CheckListLabel, key) is None:
+            session.add(
+                CheckListLabel(
+                    checklist_id=checklist_id, label_id=label_id, user_id=new_owner_id
+                )
+            )

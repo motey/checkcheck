@@ -14,6 +14,7 @@ from typing import List, Optional, Annotated
 from email_validator import EmailNotValidError, validate_email
 from fastapi import APIRouter, Depends, Security, HTTPException, status
 from pydantic import BaseModel, Field, field_validator
+from sqlmodel import delete
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from checkcheckserver.config import Config
@@ -76,6 +77,9 @@ from checkcheckserver.api.share_ops import (
     require_direct_share,
 )
 from checkcheckserver.api.group_share_reconcile import reconcile_group_share
+from checkcheckserver.api.label_share_ops import stage_transfer_labels
+from checkcheckserver.api.label_share_reconcile import label_access_change
+from checkcheckserver.db.label import LabelCRUD
 
 config = Config()
 log = get_logger()
@@ -131,6 +135,12 @@ class ShareUpsertRequest(BaseModel):
     )
 
 
+class ViaLabel(BaseModel):
+    id: uuid.UUID
+    display_name: str
+    permission: SharePermission
+
+
 class ShareRead(BaseModel):
     """A single collaborator entry with enough user info to render a share list."""
 
@@ -150,6 +160,19 @@ class ShareRead(BaseModel):
             "share). The people-list UI hides these rows — they are represented by "
             "the group in the group-share list — so only explicit shares are shown."
         ),
+    )
+
+
+    direct_permission: Optional[SharePermission] = Field(
+        default=None,
+        description="Level of the direct share, individual or through a group. Empty if there is none. `permission` is the level that counts, over all sources.",
+    )
+    direct_status: Optional[ShareStatus] = Field(
+        default=None, description="Status of the direct share."
+    )
+    via_label: Optional[ViaLabel] = Field(
+        default=None,
+        description="The shared label that gives this user access. Can only be changed on the label.",
     )
 
 
@@ -175,6 +198,30 @@ class TransferOwnershipResult(BaseModel):
 # without importing this routes module.
 
 
+async def _share_read(
+    collab: CheckListCollaborator, user: Optional[User], label_crud: LabelCRUD
+) -> ShareRead:
+    via_label = None
+    if collab.via_label_id is not None:
+        label = await label_crud.get(collab.via_label_id, include_deleted=True)
+        via_label = ViaLabel(
+            id=label.id,
+            display_name=label.display_name,
+            permission=collab.label_permission,
+        )
+    return ShareRead(
+        user_id=collab.user_id,
+        user_name=user.user_name if user else None,
+        display_name=user.display_name if user else None,
+        permission=collab.permission,
+        status=collab.status,
+        via_group=collab.via_group,
+        direct_permission=collab.direct_permission,
+        direct_status=collab.direct_status,
+        via_label=via_label,
+    )
+
+
 # ── Endpoints ───────────────────────────────────────────────────────────────
 
 
@@ -192,24 +239,19 @@ async def list_shares(
         CheckListCollaboratorCRUD.get_crud
     ),
     user_crud: UserCRUD = Depends(UserCRUD.get_crud),
+    label_crud: LabelCRUD = Depends(LabelCRUD.get_crud),
 ) -> List[ShareRead]:
     collaborators = await checklist_collaborator_crud.list(
         checklist_id=checklist_access.checklist.id
     )
-    result: List[ShareRead] = []
-    for collab in collaborators:
-        user = await user_crud.get(collab.user_id, show_deactivated=True)
-        result.append(
-            ShareRead(
-                user_id=collab.user_id,
-                user_name=user.user_name if user else None,
-                display_name=user.display_name if user else None,
-                permission=collab.permission,
-                status=collab.status,
-                via_group=collab.via_group,
-            )
+    return [
+        await _share_read(
+            collab,
+            await user_crud.get(collab.user_id, show_deactivated=True),
+            label_crud,
         )
-    return result
+        for collab in collaborators
+    ]
 
 
 @fast_api_checklist_share_router.put(
@@ -233,6 +275,7 @@ async def upsert_share(
     user_crud: UserCRUD = Depends(UserCRUD.get_crud),
     sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
     notification_crud: NotificationCRUD = Depends(NotificationCRUD.get_crud),
+    label_crud: LabelCRUD = Depends(LabelCRUD.get_crud),
 ) -> ShareRead:
     checklist_id = checklist_access.checklist.id
     if user_id == checklist_access.checklist.owner_id:
@@ -288,14 +331,7 @@ async def upsert_share(
     collab = await checklist_collaborator_crud.get_one(
         checklist_id=checklist_id, user_id=user_id
     )
-    return ShareRead(
-        user_id=collab.user_id,
-        user_name=target.user_name,
-        display_name=target.display_name,
-        permission=collab.permission,
-        status=collab.status,
-        via_group=collab.via_group,
-    )
+    return await _share_read(collab, target, label_crud)
 
 
 @fast_api_checklist_share_router.delete(
@@ -386,19 +422,27 @@ async def transfer_ownership(
     # Promote the new owner: they must have a position to see the card, and they
     # must no longer be listed as a collaborator (owner is not a collaborator).
     await ensure_position(checklist_id, new_owner_id, checklist_position_crud)
-    await checklist_collaborator_crud.delete(
-        checklist_id=checklist_id, user_id=new_owner_id
-    )
-    await checklist_crud.set_owner(
-        checklist_id=checklist_id, new_owner_id=new_owner_id
-    )
-    # Demote the previous owner to an 'edit' collaborator (keeps their access and
-    # their existing position).
-    await checklist_collaborator_crud.set_direct_share(
-        checklist_id=checklist_id,
-        user_id=old_owner_id,
-        permission=SharePermission.edit,
-    )
+    session = checklist_crud.session
+    async with label_access_change(session, checklist_ids=[checklist_id]):
+        await session.exec(
+            delete(CheckListCollaborator).where(
+                CheckListCollaborator.checklist_id == checklist_id,
+                CheckListCollaborator.user_id == new_owner_id,
+            )
+        )
+        await stage_transfer_labels(session, checklist_id, old_owner_id, new_owner_id)
+        checklist_access.checklist.owner_id = new_owner_id
+        session.add(checklist_access.checklist)
+        # Demote the previous owner to an 'edit' collaborator (keeps their access and
+        # their existing position).
+        demoted = CheckListCollaborator(
+            checklist_id=checklist_id,
+            user_id=old_owner_id,
+            direct_permission=SharePermission.edit,
+            direct_status=ShareStatus.accepted,
+        )
+        demoted.combine_sources()
+        session.add(demoted)
 
     # A single notification reaches both parties: after the commit above the
     # target set (owner + collaborators) includes the new owner and the demoted
@@ -465,15 +509,12 @@ async def list_my_groups(
     return current_user.oidc_groups or []
 
 
-def _require_group_in_scope(
-    group: str,
-    checklist_access: UserChecklistAccess,
-) -> None:
+def require_group_in_scope(group: str, user: User) -> None:
     """Group scoping: a caller from an OIDC provider configured to restrict search
     to own groups may only target a group they themselves belong to (the same rule
     user-search applies). Local / unrestricted callers may target any group."""
-    if caller_restricted_to_own_groups(checklist_access.user):
-        if group not in (checklist_access.user.oidc_groups or []):
+    if caller_restricted_to_own_groups(user):
+        if group not in (user.oidc_groups or []):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You can only share with groups you belong to.",
@@ -536,7 +577,7 @@ async def share_with_group(
     sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
     notification_crud: NotificationCRUD = Depends(NotificationCRUD.get_crud),
 ) -> GroupShareResult:
-    _require_group_in_scope(group, checklist_access)
+    require_group_in_scope(group, checklist_access.user)
 
     # Persist the group→level intent (source of truth), then materialize access for
     # its current members. The reconciler reads the card's group shares back, so the
@@ -595,7 +636,7 @@ async def revoke_group_share(
     sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
     notification_crud: NotificationCRUD = Depends(NotificationCRUD.get_crud),
 ):
-    _require_group_in_scope(group, checklist_access)
+    require_group_in_scope(group, checklist_access.user)
     # Delete the source row first, then reconcile: the reconciler recomputes each
     # former member's level from the *remaining* group shares, so a member still in
     # another shared group keeps (or drops to) that group's level, while one who

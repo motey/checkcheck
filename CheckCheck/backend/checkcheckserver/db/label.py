@@ -29,12 +29,28 @@ from checkcheckserver.model.checklist_color_scheme import (
 
 from checkcheckserver.model.label import Label, LabelUpdate, LabelCreate
 
+from checkcheckserver.model.label_share import LabelShare
+from checkcheckserver.db.label_share import LabelShareCRUD, visible_label_ids
+
 from checkcheckserver.db._base_crud import create_crud_base
 from checkcheckserver.api.paginator import QueryParamsInterface
 
 
 log = get_logger()
 config = Config()
+
+
+def label_order(label: Label):
+    """Sort key for every label listing: the user's own order, highest ``sort_order``
+    first, labels without one last. Name and id keep ties stable, so the chips on a
+    card never reshuffle between two fetches. Scope shared labels to the user first
+    (``LabelShareCRUD.scope_labels_to_user``)."""
+    return (
+        label.sort_order is None,
+        -(label.sort_order or 0),
+        label.display_name,
+        str(label.id),
+    )
 
 
 class LabelCRUD(
@@ -50,17 +66,17 @@ class LabelCRUD(
         self,
         user_id: uuid.UUID,
     ) -> List[Label]:
-        query = select(Label).where(
-            Label.owner_id == user_id, col(Label.deleted_at).is_(None)
+        """The user's label list: own labels and accepted shared ones, in their order."""
+        query = (
+            select(Label)
+            .where(col(Label.id).in_(visible_label_ids(user_id)))
+            .options(selectinload(Label.color))
         )
-
-        query = query.order_by(desc(Label.sort_order))
-
-        query = query.options(selectinload(Label.color))
-        # log.debug(f"list.checklist.query: {query}")
-        results = await self.session.exec(statement=query)
-        objs = results.all()
-        return objs
+        labels = (await self.session.exec(statement=query)).all()
+        await LabelShareCRUD(self.session).scope_labels_to_user(
+            labels, user_id, with_owner_names=True
+        )
+        return sorted(labels, key=label_order)
 
     async def list_changed(
         self,
@@ -94,50 +110,29 @@ class LabelCRUD(
         results = await self.session.exec(statement=query)
         return list(results.all())
 
-    async def get_max_sort_order(
-        self,
-        user_id: uuid.UUID,
-    ) -> int:
-        query = (
-            select(Label.sort_order)
-            .where(Label.owner_id == user_id, col(Label.deleted_at).is_(None))
-            .order_by(desc(Label.sort_order))
-        ).limit(1)
-
-        # log.debug(f"list.checklist.query: {query}")
-        results = await self.session.exec(statement=query)
-        return results.first()
-
     async def sort(
         self,
         user_id: uuid.UUID,
         label_order: List[uuid.UUID],
     ) -> List[Label]:
-        query = (
-            select(Label)
-            .where(Label.owner_id == user_id, col(Label.deleted_at).is_(None))
-            .order_by(desc(Label.id))
+        """Set the user's own order, labels missing in ``label_order`` come last. The
+        order of a shared label is stored on the share, not on the label."""
+        labels = {label.id: label for label in await self.list(user_id)}
+        given = [id_ for id_ in dict.fromkeys(label_order) if id_ in labels]
+        rest = sorted((id_ for id_ in labels if id_ not in given), reverse=True)
+        shares = await self.session.exec(
+            select(LabelShare).where(
+                LabelShare.user_id == user_id, col(LabelShare.label_id).in_(labels)
+            )
         )
-        query = query.options(selectinload(Label.color))
-        all_labels_results = await self.session.exec(statement=query)
-        all_labels = all_labels_results.all()
-        sorted_labels = []
-        i = 10
-        for label_id in label_order:
-            next_label = next((l for l in all_labels if l.id == label_id), None)
-            if next_label is not None:
-                next_label.sort_order = i
-                i = i + 10
-                sorted_labels.append(next_label)
-
-        # sort user labels are left (not included in label_order)
-        for label in all_labels:
-            if label.id not in label_order:
-                label.sort_order = i
-                i = i + 10
-                sorted_labels.append(label)
-        self.session.add_all(sorted_labels)
+        share_of = {share.label_id: share for share in shares.all()}
+        result = [labels[id_] for id_ in [*given, *rest]]
+        for i, label in enumerate(result, start=1):
+            row = label if label.owner_id == user_id else share_of[label.id]
+            row.sort_order = i * 10
+            self.session.add(row)
         await self.session.commit()
-
-        results = await self.session.exec(statement=query)
-        return sorted_labels
+        await LabelShareCRUD(self.session).scope_labels_to_user(
+            result, user_id, with_owner_names=True
+        )
+        return result

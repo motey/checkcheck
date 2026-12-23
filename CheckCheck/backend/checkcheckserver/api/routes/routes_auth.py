@@ -66,6 +66,7 @@ from checkcheckserver.db.checklist_position import CheckListPositionCRUD
 from checkcheckserver.db.sync_notification import SyncNotifiationCRUD
 from checkcheckserver.db.notification import NotificationCRUD
 from checkcheckserver.api.group_share_reconcile import reconcile_user
+from checkcheckserver.api.label_share_ops import reconcile_user_label_groups
 from checkcheckserver.model.user_session import UserSession, UserSessionCreate
 from checkcheckserver.api.auth.utils import (
     get_userinfo_from_token_or_endpoint,
@@ -435,6 +436,10 @@ async def auth_oidc_callback(
             )
         except Exception as e:  # noqa: BLE001
             log.error(f"Group-share reconcile on login failed for {user.id}: {e}", exc_info=True)
+        try:
+            await reconcile_user_label_groups(user_crud.session, user)
+        except Exception as e:  # noqa: BLE001
+            log.error(f"Label group-share reconcile on login failed for {user.id}: {e}", exc_info=True)
     user_auth = await user_auth_crud.create(
         UserAuthCreate(
             user_id=user.id,

@@ -62,6 +62,7 @@ if [ "$HAS_SELECTION" -eq 0 ]; then
         "$PYTHON" -m pytest --db=postgres \
             tests/tests_sharing_invites.py \
             tests/tests_sharing_sources.py \
+            tests/tests_sharing_labels.py \
             tests/tests_sharing_groups.py \
             tests/tests_shared_position_orphan.py
 fi

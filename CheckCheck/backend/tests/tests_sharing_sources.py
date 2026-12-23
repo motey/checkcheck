@@ -1,8 +1,9 @@
 """Access to a card from two sources: a direct share and a shared label (issue #50).
 
 ``checklist_collaborator`` keeps both sources in one row, ``permission`` and ``status``
-are the combined result. There is no API for label shares yet, so these tests write the
-label part into the database themselves and drive everything else through the API.
+are the combined result. These tests look at that row alone: they write the label part
+into the database themselves, without a real label share behind it (that is what
+tests_sharing_labels.py is for), and drive everything else through the API.
 
 Runs in the default suite and in the invite-flow pass (see tests_sharing_invites.py).
 """
@@ -389,7 +390,7 @@ def test_invite_for_a_user_with_label_access():
 def test_migration_fills_existing_rows():
     """Runs on the database of this test run (SQLite or Postgres), on a table as an
     older version left it, with shares in it."""
-    path = pathlib.Path(__file__).parent.parent / "migrations/versions/0022_access_sources.py"
+    path = pathlib.Path(__file__).parent.parent / "migrations/versions/0022_shared_labels.py"
     spec = importlib.util.spec_from_file_location("migration_0022", path)
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
@@ -419,9 +420,14 @@ def test_migration_fills_existing_rows():
         migration.upgrade()  # no table yet: nothing to do
         uuid_type = "UUID" if postgres else "CHAR(32)"
         conn.execute(sa.text(f"CREATE TABLE label (id {uuid_type} PRIMARY KEY)"))
+        conn.execute(sa.text(f'CREATE TABLE "user" (id {uuid_type} PRIMARY KEY)'))
+        conn.execute(
+            sa.text("CREATE TABLE checklist_position (checklist_id INTEGER, user_id INTEGER)")
+        )
         conn.execute(
             sa.text(
                 "CREATE TABLE checklist_collaborator (user_id INTEGER PRIMARY KEY, "
+                "checklist_id INTEGER DEFAULT 1, "
                 "permission VARCHAR NOT NULL, status VARCHAR NOT NULL, "
                 "via_group VARCHAR, server_seq INTEGER)"
             )
@@ -429,7 +435,9 @@ def test_migration_fills_existing_rows():
         for row in old_rows:
             conn.execute(
                 sa.text(
-                    "INSERT INTO checklist_collaborator VALUES (:u, :p, :s, :g, :q)"
+                    "INSERT INTO checklist_collaborator "
+                    "(user_id, permission, status, via_group, server_seq) "
+                    "VALUES (:u, :p, :s, :g, :q)"
                 ),
                 dict(zip("upsgq", row)),
             )
@@ -452,8 +460,31 @@ def test_migration_fills_existing_rows():
         migration.upgrade()
         assert rows(conn, sources) == copied + [(None, None, "view", None)]
 
+        for name in ("label_share", "label_group_share"):
+            assert sa.inspect(conn).has_table(name)
+
+        # The downgrade ends label access: next to an open invite (2), next to a share
+        # (4) and on its own (5).
+        conn.execute(
+            sa.text(
+                "UPDATE checklist_collaborator SET permission = 'edit', "
+                "status = 'accepted', label_permission = 'edit' WHERE user_id IN (2, 4)"
+            )
+        )
+        for user_id in (1, 2, 4, 5):
+            conn.execute(
+                sa.text(f"INSERT INTO checklist_position VALUES (1, {user_id})")
+            )
         migration.downgrade()
-        assert rows(conn, "*")[:4] == old_rows
+        assert rows(conn, "user_id, permission, status, via_group, server_seq") == old_rows
+        left = conn.execute(sa.text("SELECT user_id FROM checklist_position ORDER BY 1"))
+        assert left.scalars().all() == [1, 4]
+        assert {t for t in sa.inspect(conn).get_table_names()} == {
+            "checklist_collaborator",
+            "checklist_position",
+            "label",
+            "user",
+        }
 
     async def main():
         engine = create_async_engine(url if postgres else "sqlite+aiosqlite://")

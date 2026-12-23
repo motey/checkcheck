@@ -11,7 +11,9 @@ import uuid
 from uuid import UUID
 
 
-from checkcheckserver.config import Config
+from sqlalchemy import text
+
+from checkcheckserver.config import Config, DbBackend
 from checkcheckserver.log import get_logger
 from checkcheckserver.model.checklist_collaborator import (
     CheckListCollaborator,
@@ -29,6 +31,18 @@ config = Config()
 
 # Where access to a card can come from, see CheckListCollaborator.
 AccessSource = Literal["direct", "label"]
+
+
+async def lock_access_changes(session: AsyncSession) -> None:
+    """Let only one transaction at a time change who has access to cards, until it
+    commits. Access is computed from several tables, so two changes at once could each
+    miss the other and leave access behind that nobody granted. Take it before the
+    first write: every write also locks the global `sync_seq` row, in that order.
+    SQLite is for development only and has no such lock."""
+    if config.db_backend == DbBackend.POSTGRES:
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext('checkcheck_access'))")
+        )
 
 
 class CheckListCollaboratorCRUD(
@@ -111,14 +125,13 @@ class CheckListCollaboratorCRUD(
         the row if needed, deletes it (and returns None) when no source is left."""
         # Lock and re-read the row: the result depends on all sources, so two
         # requests changing one each must not work on stale values of the other.
-        # (SQLite has no row locks and ignores this.)
+        await lock_access_changes(self.session)
         query = (
             select(CheckListCollaborator)
             .where(
                 CheckListCollaborator.checklist_id == checklist_id,
                 CheckListCollaborator.user_id == user_id,
             )
-            .with_for_update()
             .execution_options(populate_existing=True)
         )
         existing = (await self.session.exec(query)).one_or_none()
