@@ -1,0 +1,191 @@
+# Issue #50: share labels with users and groups
+
+Branch: `feat/issue-50-share-labels`, stacked on `feat/issue-45-headings` (migration `0022`
+follows `0021`). Status: draft 2026-12-23, waiting for approval by Tim.
+
+## Rules
+
+1. **A card is in a shared label when the owner of the card attached the label.** In the
+   data: `checklist_label.user_id == checklist.owner_id`, and the label has at least one
+   accepted recipient. Nothing else decides it.
+2. A link made by anybody else is a private chip, visible to that user only. This keeps the
+   label owner's own older links on cards of other people alive when the label gets shared
+   (decision 1).
+3. New links of a shared label on somebody else's card are refused (403), for the label
+   owner too. Removing one's own private link always works.
+4. Who may put own cards in: the label owner, and recipients with `edit`.
+5. Everybody in the label except the card owner gets access to each card in it: recipients
+   at the level of their label share, the label owner at `edit` (decision 3).
+6. Access from several sources combines, the highest level wins. Direct sources (individual
+   or group share of the card) follow today's rules among themselves.
+7. Label access to a single card cannot be changed or left on that card, only through the
+   label share. The server answers 409 with a sentence saying so. Archiving the card on
+   one's own board still works.
+
+## Data model (migration 0022)
+
+**`label_share`**, one row per label and recipient:
+
+| Column | Meaning |
+|---|---|
+| `label_id`, `user_id` | primary key |
+| `permission` | `view`, `check`, `edit` |
+| `status` | `pending`, `accepted`, `declined`, `ended` |
+| `via_group` | as on card shares: empty = individual share, which wins over a group share |
+| `sort_order` | position of the label in the recipient's own list |
+
+An ended share keeps its row as `ended` instead of being deleted. The row then carries a
+fresh `server_seq`, which is how an offline device learns that the label is gone.
+
+**`label_group_share`** (`label_id`, `group`, `permission`, `created_by`): twin of
+`checklist_group_share`.
+
+**`checklist_collaborator`** stays the one row per card and user, and `permission` and
+`status` keep their meaning: the access that counts. All existing readers (access check,
+board, counts, delta feed, live events) therefore stay as they are. New columns hold where
+the access comes from:
+
+| Column | Meaning |
+|---|---|
+| `direct_permission`, `direct_status` | the direct share, empty if there is none |
+| `label_permission`, `via_label_id` | the best access through a label, empty if there is none |
+
+`via_group` keeps describing the direct part. One function computes `permission` and
+`status` from the parts and is the only place that writes them. The row goes away, together
+with the board position, when no part is left. If only a pending or declined direct invite
+is left, the row stays and the position goes.
+
+The migration copies `permission` and `status` into the `direct_*` columns of existing rows,
+without touching `server_seq`. Tables and columns that exist are skipped (`create_all` runs
+before Alembic).
+
+## Reconciling access
+
+One function in a new module `api/label_share_reconcile.py`: given some cards, or all cards
+of a label, it compares the label access that should exist (from the links and the accepted
+`label_share` rows) with the `label_*` parts that do exist, and fixes the difference. It is
+idempotent, loads everything in a few batched queries and commits once. Every trigger only
+changes its own source rows and then calls it:
+
+| Trigger | Also does |
+|---|---|
+| label attached to or removed from a card | |
+| label share created, changed, accepted, revoked, left | on ending: removes that recipient's own cards from the label |
+| group share changed; login with changed groups | same, for members who no longer qualify |
+| label deleted | ends all shares |
+| ownership of a card transferred | see below |
+| card copied | |
+
+**Transfer of ownership:** the link moves to the new owner if they are the label owner or an
+accepted recipient. Otherwise it is removed and the card leaves the label.
+
+**Downgrade** of a recipient from `edit` to `view` or `check`: cards they already put in stay
+in the label. They can take them out, but not put any in.
+
+## API
+
+* `GET /label` and the feed's `labels`: own labels plus accepted shared ones. New read-only
+  fields `my_permission` (`owner`, `view`, `check`, `edit`), `is_shared`, `owner_name`.
+  `sort_order` is the caller's own value.
+* `PATCH` and `DELETE /label/{id}`: owner only, 403 for recipients (404 for strangers, as
+  today). `PUT /label/sort` accepts shared labels and stores their order on the share row.
+* `GET /label/{id}/shares`, `PUT` and `DELETE /label/{id}/shares/{user_id}`; a recipient may
+  delete their own share (leave).
+* `GET /label/{id}/shares/group`, `PUT` and `DELETE /label/{id}/shares/group/{group}`, with
+  the same own-groups restriction as card sharing.
+* `GET /user/me/label-invites`, `POST /label/{id}/invites/accept` and `/decline`.
+* `ShareRead` (card sharing) gets `via_label` (id and name) and the direct level, so the
+  dialog can list both sources.
+* Everything is behind `SHARING_ENABLED`; new shares follow `SHARING_REQUIRE_INVITE_ACCEPT`.
+
+## Every place that reads labels or shares
+
+| Place | Behaviour |
+|---|---|
+| Chips on a card (board, single card, feed) | own links plus the card owner's link if the label is shared with the viewer; no duplicates |
+| Label filter and its count | same rule. Today the filter does not look at who attached the label, that gets fixed on the way |
+| Sidebar count per label | same rule, each card once |
+| Public link | unchanged, shows no labels of other people |
+| "Shared by me", "Shared with me" | cards shared through a label count like any shared card |
+| Card invites | read `direct_status`, so a pending card invite survives label access |
+| Group share reconciler | reads and writes only the direct part |
+| Joining through a public link | adds a direct part, also if label access exists |
+| Transfer: demotion of the old owner | direct `edit`, as today |
+| Leave or delete as collaborator | removes the direct part; 409 if label access is all there is |
+| Duplicate, Move checked to new card | the copy stays in the shared label if the caller may add cards (decision 2). Otherwise it gets no shared label |
+| Development seed data | writes the new columns, adds one shared label |
+
+## Notifications
+
+Two new types, `label_shared` and `label_invited`: one per label, never one per card. They
+appear in the bell, emails, push and webhooks, with a link to the filtered board. In the
+settings they join the existing "share" row, so nobody has to configure anything new.
+Existing answers for `card_shared` and `card_invited` apply to them.
+
+## Sync and offline
+
+* The feed ships a label when the label or the caller's share row changed.
+  `label_tombstones` also contains labels whose share with the caller ended. The client
+  already removes such a label and its chips, so older cached app versions work as well.
+* Gained cards arrive whole and lost cards as `removed_checklist_ids`, both through the
+  existing board position mechanism.
+* If a chip changes on a card that a user keeps, the reconciler touches that user's position
+  so the card is sent again (as today when a label is removed).
+* Live event: `cl_id` of `SyncNotification` is mandatory, and a label without cards has none.
+  A new event `label` carries the label id there. It triggers the usual
+  `changes_available`, which is all the app acts on.
+* Attach and remove stay normal outbox operations. If the server refuses a queued attach
+  (share ended or downgraded meanwhile), the operation is dropped with a notice and the card
+  is fetched again, so no wrong chip stays behind.
+* Managing label shares is online-only.
+
+## Interface
+
+* **Label editor:** a share button per own label. Shared labels of others show "shared by X"
+  and "Leave" instead of name, colour and delete. They can be reordered.
+* **Share dialog:** the existing one, split into parts that work for a card or a label
+  (people, groups). Public links and transfer stay card-only. It states how many cards
+  become visible. If the label sits on cards of other people, it says that these stay
+  private.
+* **Sidebar and chips:** a small "shared" icon. A private link of a shared label
+  (rule 2) shows "only visible to you" on the chip.
+* **Label picker on a card:** a shared label is only offered where rule 3 and 4 allow it.
+  Attaching one says that the card becomes visible to the others in the label.
+* **Card sharing dialog:** "via label Y" entries without controls.
+* **New card with an active label filter:** gets the label. If the user may not add cards to
+  a shared label, the card is created without it and a short notice says so.
+
+## Work packages (one local commit each)
+
+1. **New cards get the active label filter.** Independent of everything else, on its own
+   branch from `main`, so it can ship first.
+2. **Backend, sources of access:** migration, split into direct and label part, all existing
+   sharing code moved to it. No visible change; all existing sharing tests must pass
+   unmodified.
+3. **Backend, label shares:** tables, reconciler, endpoints, invites, groups, transfer,
+   copy, visibility queries.
+4. **Backend, feed and notifications**, `openapi.json` and frontend types.
+5. **Frontend, data:** label and share stores, delta, outbox, card copy.
+6. **Frontend, interface.**
+7. **Docs and full test run:** CHANGELOG, README, `SYNC_PROTOCOL.md`, seed data.
+
+## Tests
+
+* Backend: every trigger in the table above; combination of direct, group and label access
+  in both orders of granting and revoking; a card in two shared labels; the same card
+  linked by two people; private links stay private; pending, declined and re-invited;
+  group joiners and leavers; one notification per label; feed for gaining, losing and
+  offline catch-up; migration on a database with existing shares (SQLite and Postgres).
+* A randomised test runs triggers in random order and compares the stored access with one
+  computed from scratch.
+* vitest: attach rules, refused attach, delta with an ended share, copy.
+* E2E: share, see, contribute, revoke in two sessions; invite; offline attach; new card in
+  a filtered board.
+* Final run: backend on SQLite and Postgres, vitest, E2E in 4 shards.
+
+## Decisions by Tim (2026-12-23)
+
+1. **Label on cards of other people when sharing starts:** stays there as a private chip,
+   the cards are not shared.
+2. **Copies of a card** stay in the shared label, if the person copying may add cards.
+3. **The label owner gets `edit`** on cards that recipients put into the label.
