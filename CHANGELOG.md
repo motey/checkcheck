@@ -56,6 +56,8 @@ configuration changes.
 
 - API clients that list a card's items also get its headings. They have
   `kind: "heading"`, are never checked and are not part of the item counts.
+- A new card created while the board is filtered by a label gets that label. It
+  used to disappear from the filtered board as soon as it was closed.
 - The API accepts only `0` (item) and `1` (subitem) as `indentation` of an item
   and rejects higher values.
 - On a public link, a card that does not separate checked items now shows them in
