@@ -71,6 +71,10 @@ configuration changes.
   button in the same card still had the focus.
 - Reading a card at the very moment somebody added an item through a public link
   could fail with a server error.
+- Right after "Check all" or "Uncheck all", for the whole card or a section, the
+  check marks could briefly jump back. A click at that moment did the opposite.
+- The bell and the list of invites showed times that were off by the time zone. A
+  new notification could say "1h ago".
 
 ## [1.1.2] - 2026-11-27
 

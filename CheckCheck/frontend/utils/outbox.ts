@@ -106,6 +106,12 @@ export interface OutboxOp {
   entityId: string;
   kind: OutboxOpKind;
   request: OutboxRequest;
+  /**
+   * Only for the bulk kinds whose request does not name its items (`bulk_check`,
+   * `bulk_uncheck`): the loaded items the op changed locally. Never sent, only used to
+   * protect them from an older server state while the op is queued.
+   */
+  itemIds?: string[];
   enqueuedAt: number;
   /** Retry counter — drives exponential backoff; survives restarts. */
   attempts: number;
@@ -203,7 +209,7 @@ function isChecklistChild(op: OutboxOp, checklistId: string): boolean {
 }
 
 /** Whether `op` is a card-level bulk item op (its entity is the card, not one item). */
-function isBulkItemsOp(op: OutboxOp): boolean {
+function isBulkItemsOp(op: Pick<OutboxOp, "kind">): boolean {
   return op.kind.startsWith("bulk_");
 }
 
@@ -372,8 +378,8 @@ function checklistOpFields(op: OutboxOp): EditGuardField[] {
   }
 }
 
-/** What a bulk op writes per item, for the kinds that name their items. */
-function bulkItemWrites(op: Pick<OutboxOp, "kind" | "request">): OwnWrite[] {
+/** What a bulk op writes per item, for the kinds that know their items. */
+function bulkItemWrites(op: Pick<OutboxOp, "kind" | "request" | "itemIds">): OwnWrite[] {
   const body = op.request.body ?? {};
   if (op.kind === "bulk_set_checked") {
     return (body.item_ids as string[]).map((id) => ({
@@ -382,6 +388,10 @@ function bulkItemWrites(op: Pick<OutboxOp, "kind" | "request">): OwnWrite[] {
       field: "state.checked",
       value: body.checked,
     }));
+  }
+  if (op.kind === "bulk_check" || op.kind === "bulk_uncheck") {
+    const value = op.kind === "bulk_check";
+    return (op.itemIds ?? []).map((id) => ({ kind: "item", id, field: "state.checked", value }));
   }
   if (op.kind === "bulk_set_positions") {
     return (body.items as Array<{ id: string; index?: number; indentation?: number }>).flatMap((it) =>
@@ -489,9 +499,7 @@ export function opOwnWrites(op: OutboxOpInput): OwnWrite[] {
     return checklistId ? [{ kind: "checklist", id: checklistId, field: "labels", value: ANY_OWN_VALUE }] : [];
   }
   if (op.kind === "delete") return [];
-  if (op.kind === "bulk_set_checked" || op.kind === "bulk_set_positions" || op.kind === "bulk_set_kind") {
-    return bulkItemWrites(op);
-  }
+  if (isBulkItemsOp(op)) return bulkItemWrites(op);
   const prefix = op.kind === "state" ? "state." : op.kind === "position" ? "position." : "";
   const writes: OwnWrite[] = [];
   const visit = (obj: Record<string, unknown>, path: string): void => {

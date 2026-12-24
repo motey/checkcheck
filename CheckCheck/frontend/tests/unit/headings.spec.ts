@@ -420,6 +420,29 @@ describe("outbox and delta", () => {
     ]);
   });
 
+  it.each([undefined, "H"])("keeps the ticks of a queued check or uncheck all (section %s)", async (section) => {
+    const store = seed("a* #H b* -c*");
+    await store.uncheckAllItems(CL, section);
+    const unticked = section ? "a* #H b -c" : "a #H b -c";
+    const queued = op(enqueue.mock.calls[0]![0]);
+    const stale = { checklists: [], items: card("a* #H b* -c*"), labels: [] } as any;
+    const target = { checkLists: [], items: store.checkListsItems, labels: [] };
+
+    mergeDelta(target, stale, outboxFieldGuard([queued]));
+    expect(stored(store)).toBe(unticked);
+
+    // Once it is sent, the server wins again.
+    mergeDelta(target, stale, outboxFieldGuard([]));
+    expect(stored(store)).toBe("a* #H b* -c*");
+
+    await store.uncheckAllItems(CL);
+    await store.checkAllItems(CL, section);
+    const check = op(enqueue.mock.calls.at(-1)![0]);
+    mergeDelta(target, { ...stale, items: card("a #H b -c") }, outboxFieldGuard([check]));
+    expect(stored(store)).toBe(section ? "a #H b* -c*" : "a* #H b* -c*");
+    expect(opOwnWrites(check)).toContainEqual({ kind: "item", id: "b", field: "state.checked", value: true });
+  });
+
   it("keeps a pending conversion when the server still has the old row, and counts items only", () => {
     const local = card("a #b c*");
     const incoming = { ...card("a b*")[1]!, collapsed: false };

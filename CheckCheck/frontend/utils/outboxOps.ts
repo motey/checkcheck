@@ -283,15 +283,16 @@ function sectionBody(sectionId?: string): Record<string, unknown> | undefined {
 /**
  * `POST /api/checklist/{id}/items/uncheck-all` — uncheck every checked item of the
  * card (or of one section) in one server-side operation. Idempotent on replay (nothing left to
- * uncheck). Append-only in the outbox (see `OutboxOpKind`).
+ * uncheck). Append-only in the outbox (see `OutboxOpKind`). `itemIds` are the loaded
+ * items it changes, see `OutboxOp.itemIds`.
  */
-export function itemsUncheckAllOp(checkListId: string, sectionId?: string): OutboxOpInput {
-  return bulkItemsOp(checkListId, "bulk_uncheck", ITEMS_UNCHECK_ALL_PATH, sectionBody(sectionId));
+export function itemsUncheckAllOp(checkListId: string, sectionId?: string, itemIds?: string[]): OutboxOpInput {
+  return { ...bulkItemsOp(checkListId, "bulk_uncheck", ITEMS_UNCHECK_ALL_PATH, sectionBody(sectionId)), itemIds };
 }
 
 /** `POST /api/checklist/{id}/items/check-all`: the counterpart of uncheck-all. */
-export function itemsCheckAllOp(checkListId: string, sectionId?: string): OutboxOpInput {
-  return bulkItemsOp(checkListId, "bulk_check", ITEMS_CHECK_ALL_PATH, sectionBody(sectionId));
+export function itemsCheckAllOp(checkListId: string, sectionId?: string, itemIds?: string[]): OutboxOpInput {
+  return { ...bulkItemsOp(checkListId, "bulk_check", ITEMS_CHECK_ALL_PATH, sectionBody(sectionId)), itemIds };
 }
 
 /**

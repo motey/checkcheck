@@ -734,9 +734,8 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
         this.total_backend_count_checked_per_checklist[checkListId] = checked ? total : 0;
         this.total_backend_count_unchecked_per_checklist[checkListId] = checked ? 0 : total;
       }
-      useOutbox().enqueue(
-        checked ? itemsCheckAllOp(checkListId, sectionId) : itemsUncheckAllOp(checkListId, sectionId)
-      );
+      const build = checked ? itemsCheckAllOp : itemsUncheckAllOp;
+      useOutbox().enqueue(build(checkListId, sectionId, list.map((it) => it.id)));
     },
     /**
      * Optimistic "sort by name": give the loaded items the server's `rank + 1`
