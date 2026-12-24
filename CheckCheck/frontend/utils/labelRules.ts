@@ -64,3 +64,35 @@ export function labelsForCopy(card: LabelRuleCard): LabelType[] {
     (label) => !isSharedLabel(label) || (mayAddCards(label) && !isPrivateChip(card, label.id))
   );
 }
+
+/** The shared labels the card is in, for everybody in them. Private chips do not count. */
+export function sharedLabelsOfCard(card: LabelRuleCard): LabelType[] {
+  return (card.labels ?? []).filter((label) => isSharedLabel(label) && !isPrivateChip(card, label.id));
+}
+
+/** The owner's cards and chips of one label, for the share dialog. */
+export type LabelCardCounts = {
+  /** Cards everybody in the label sees: their owner put the label on them. */
+  shared: number;
+  /** How many of those the user has archived. They appear on the boards of the others. */
+  archived: number;
+  /** Cards of other people that only the user sees the label on. */
+  private: number;
+};
+
+export function countLabelCards(
+  cards: (LabelRuleCard & { position?: { archived?: boolean | null } })[],
+  labelId: string
+): LabelCardCounts {
+  const counts: LabelCardCounts = { shared: 0, archived: 0, private: 0 };
+  for (const card of cards) {
+    if (!card.labels?.some((label) => label.id === labelId)) continue;
+    if (isPrivateChip(card, labelId)) {
+      counts.private++;
+      continue;
+    }
+    counts.shared++;
+    if (card.position?.archived) counts.archived++;
+  }
+  return counts;
+}

@@ -52,6 +52,24 @@ describe("createAndOpen", () => {
   });
 
   it.each([
+    ["edit", true],
+    ["check", false],
+    ["view", false],
+  ])("on a label shared with %s rights: attached %s, otherwise a notice", async (my_permission, attached) => {
+    const toast = vi.fn();
+    vi.stubGlobal("useToast", () => ({ add: toast }));
+    useCheckListsLabelStore().labels = [{ ...LABEL, my_permission, is_shared: true } as any];
+    labelFilter.value = LABEL.id;
+    await useCreateCheckList().createAndOpen();
+
+    const [card] = useCheckListsStore().checkLists;
+    expect(card!.labels).toHaveLength(attached ? 1 : 0);
+    expect(enqueue).toHaveBeenCalledTimes(attached ? 2 : 1);
+    expect(toast).toHaveBeenCalledTimes(attached ? 0 : 1);
+    expect(openCard).toHaveBeenCalledWith(card!.id);
+  });
+
+  it.each([
     ["no label filter is active", null],
     ["the filtered label does not exist (any more)", "gone"],
   ])("creates a card without a label when %s", async (_name, filter) => {

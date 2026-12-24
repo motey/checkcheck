@@ -141,7 +141,12 @@ export const useShareStore = defineStore("share", {
       const list = this.shares[checkListId];
       if (list) {
         const idx = list.findIndex((s) => s.user_id === userId);
-        if (idx !== -1) list.splice(idx, 1);
+        const viaLabel = list[idx]?.via_label;
+        if (viaLabel) {
+          // Only the direct share ended, the access through the shared label stays.
+          const rest = { permission: viaLabel.permission, status: "accepted" as const };
+          list.splice(idx, 1, { ...list[idx]!, ...rest, direct_permission: null, direct_status: null, via_group: null });
+        } else if (idx !== -1) list.splice(idx, 1);
       }
     },
 

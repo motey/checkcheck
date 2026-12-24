@@ -82,7 +82,7 @@
         <UTooltip
           v-for="label in labelStore.labels"
           :key="label.id"
-          :text="label.display_name ?? ''"
+          :text="[label.display_name, sharedHint(label)].filter(Boolean).join(', ')"
           :disabled="!collapsed"
           side="right"
         >
@@ -99,7 +99,18 @@
               :style="{ backgroundColor: labelColors(label).accent }"
             />
             <span class="shrink-0 size-4 rounded-full border" :style="labelDotStyle(label)" />
-            <span v-if="!collapsed" class="truncate flex-1 min-w-0">{{ label.display_name }}</span>
+            <span v-if="!collapsed" class="flex items-center gap-1.5 flex-1 min-w-0">
+              <span class="truncate">{{ label.display_name }}</span>
+              <UIcon
+                v-if="sharedHint(label)"
+                name="i-lucide-users"
+                class="shrink-0 size-3.5 opacity-70"
+                role="img"
+                :aria-label="sharedHint(label)!"
+                :title="sharedHint(label)!"
+                :data-testid="`sidebar-label-shared-${label.id}`"
+              />
+            </span>
             <span v-if="!collapsed && countBadge(counts?.labels?.[label.id])" :data-testid="`sidebar-count-label-${label.id}`" class="shrink-0 text-xs tabular-nums text-muted">{{ countBadge(counts?.labels?.[label.id]) }}</span>
           </NuxtLink>
         </UTooltip>
@@ -212,6 +223,7 @@ import { useCheckListsLabelStore } from "@/stores/label";
 import { useCheckListsColorSchemeStore } from "@/stores/color";
 import { useCheckListsStore } from "@/stores/checklist";
 import { usePublicConfigStore } from "@/stores/publicConfig";
+import { isSharedLabel } from "@/utils/labelRules";
 
 const props = defineProps<{ collapsed?: boolean }>();
 
@@ -314,6 +326,13 @@ function labelLinkTo(labelId: string) {
     query.label = labelId;
   }
   return { path: "/", query };
+}
+
+/** "shared by you" or "shared by X" for a shared label, otherwise null. */
+function sharedHint(label: LabelType): string | null {
+  if (!publicConfig.sharingEnabled || !isSharedLabel(label)) return null;
+  if ((label.my_permission ?? "owner") === "owner") return "shared by you";
+  return `shared by ${label.owner_name ?? "somebody else"}`;
 }
 
 // Resolve a label's background + accent hexes for the current color mode, with a

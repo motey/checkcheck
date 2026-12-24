@@ -2,6 +2,7 @@ import { ref } from "vue";
 import { useAppRoute } from "~/composables/useAppRoute";
 import { useCheckListsStore } from "@/stores/checklist";
 import { useCheckListsLabelStore } from "@/stores/label";
+import { mayAddCards } from "@/utils/labelRules";
 
 // Module-scoped so the id of a just-created card is visible to the card editor
 // that opens next. The editor autofocuses the title only for this card (a new,
@@ -18,7 +19,8 @@ const newlyCreatedCardId = ref<string | null>(null);
  *
  * On a board filtered by a label the new card gets that label, otherwise it
  * would vanish from the board as soon as the editor closes. The other filters
- * (search text, shared, archive) do not influence new cards.
+ * (search text, shared, archive) do not influence new cards. A label somebody shares
+ * without the right to add cards is left out, with a notice.
  */
 export function useCreateCheckList() {
   const checkListsStore = useCheckListsStore();
@@ -31,7 +33,14 @@ export function useCreateCheckList() {
     const labelId = labelFilter.value;
     const label = labelId ? labelStore.getLabel(labelId) : undefined;
     const checkList = await checkListsStore.create({} as CheckListCreateType);
-    if (label) {
+    if (label && !mayAddCards(label)) {
+      useToast().add({
+        title: `Created without the label “${label.display_name}”`,
+        description: "The label is shared with you, but you may not add cards to it.",
+        icon: "i-lucide-tag",
+        color: "neutral",
+      });
+    } else if (label) {
       try {
         await labelStore.addCheckListLabel(checkList.id, label.id);
       } catch {

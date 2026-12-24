@@ -1,5 +1,5 @@
 <template>
-  <CheckListFooterLabelsSelectedList :checkListId="checkListId"></CheckListFooterLabelsSelectedList>
+  <CheckListFooterLabelsSelectedList :checkListId="checkListId" showHints></CheckListFooterLabelsSelectedList>
   <CheckListFooterToolbar :checkListId="checkListId" />
 </template>
 

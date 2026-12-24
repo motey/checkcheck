@@ -1,13 +1,9 @@
 <template>
   <div class="flex flex-col gap-2">
     <ul class="rounded-md border border-default divide-y divide-default">
-      <!-- Owner row (synthetic — the backend list excludes the owner). Only
-           shown when the current user is the owner, since otherwise we don't
-           have the owner's name to display. -->
-      <li
-        v-if="showSelfOwnerRow"
-        class="flex items-center justify-between px-3 py-2 gap-2"
-      >
+      <!-- Owner row (synthetic — the backend list excludes the owner). Only the
+           owner sees this list, so it is always the current user. -->
+      <li class="flex items-center justify-between px-3 py-2 gap-2">
         <span class="text-sm">
           {{ ownerName
           }}<span v-if="ownerHasName" class="ml-1 text-xs font-bold text-muted"
@@ -18,24 +14,15 @@
       </li>
 
       <li
-        v-if="collaborators.length === 0 && !showSelfOwnerRow"
-        class="px-3 py-2 text-sm text-muted"
-      >
-        No collaborators yet.
-      </li>
-
-      <li
         v-for="share in collaborators"
         :key="share.user_id"
         class="flex items-center justify-between px-3 py-2 gap-2"
         data-testid="share-collaborator-row"
       >
         <div class="flex items-center gap-2 min-w-0">
-          <span class="text-sm truncate">
-            {{ share.display_name || share.user_name || share.user_id }}
-          </span>
+          <span class="text-sm truncate">{{ share.name }}</span>
           <UBadge
-            v-if="share.status && share.status !== 'accepted'"
+            v-if="share.status !== 'accepted'"
             :color="share.status === 'declined' ? 'error' : 'warning'"
             variant="subtle"
             size="sm"
@@ -46,20 +33,14 @@
 
         <div class="flex items-center gap-1 shrink-0">
           <USelect
-            v-if="editable"
             :model-value="share.permission"
-            :items="LEVEL_OPTIONS"
+            :items="SHARE_LEVELS"
             size="xs"
             class="w-24"
             :disabled="busyId === share.user_id"
-            @update:model-value="(v: SharePermission) => changeLevel(share, v)"
+            @update:model-value="(v) => changeLevel(share, v)"
           />
-          <UBadge v-else color="neutral" variant="subtle" size="sm">
-            {{ share.permission }}
-          </UBadge>
-
           <UButton
-            v-if="editable"
             icon="i-lucide-x"
             color="error"
             variant="ghost"
@@ -71,49 +52,52 @@
         </div>
       </li>
     </ul>
+
+    <!-- Access through a shared label: for information, it can only be changed on
+         the label. A label can have many people in it, so the list scrolls. -->
+    <template v-if="labelAccess.length">
+      <p class="text-xs text-muted">
+        These people see this list because of a shared label. Change that on the label.
+      </p>
+      <ul class="max-h-48 overflow-y-auto rounded-md border border-default divide-y divide-default">
+        <li
+          v-for="access in labelAccess"
+          :key="access.user_id"
+          class="flex items-center justify-between px-3 py-2 gap-2"
+          data-testid="share-via-label-row"
+        >
+          <div class="flex flex-col min-w-0">
+            <span class="text-sm truncate">{{ access.name }}</span>
+            <span class="flex items-center gap-1 text-xs text-muted min-w-0">
+              <UIcon name="i-lucide-tag" class="size-3 shrink-0" />
+              <span class="truncate">via label “{{ access.labelName }}”</span>
+            </span>
+          </div>
+          <UBadge color="neutral" variant="subtle" size="sm">{{ access.permission }}</UBadge>
+        </li>
+      </ul>
+    </template>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { useShareStore } from "@/stores/share";
 import { useUserStore } from "@/stores/user";
-import { useCheckListsStore } from "@/stores/checklist";
+import { useShareTarget, type PersonShare, type ShareTarget } from "@/composables/useShareTarget";
+import { SHARE_LEVELS } from "@/utils/shareLevels";
 
-const props = defineProps({
-  checkListId: {
-    type: String,
-    required: true,
-  },
-  editable: {
-    type: Boolean,
-    default: false,
-  },
-});
+const props = defineProps<{ target: ShareTarget }>();
 
-const LEVEL_OPTIONS = [
-  { label: "View", value: "view" },
-  { label: "Check", value: "check" },
-  { label: "Edit", value: "edit" },
-] as const;
-
-const shareStore = useShareStore();
 const userStore = useUserStore();
-const checkListsStore = useCheckListsStore();
 const toast = useToast();
-const { isOwner } = usePermissions();
+const { people, labelAccess, upsertShare, revokeShare } = useShareTarget(() => props.target);
 
-// Only explicit individual shares are listed here. Collaborators materialized
-// from a group share (via_group set) are represented by the group in the
-// group-share list, not shown per-member — otherwise a large group floods this
-// list, and removing such a row wouldn't stick (the reconciler re-adds them).
-const collaborators = computed(() =>
-  shareStore.sharesFor(props.checkListId).filter((s) => !s.via_group)
-);
+// Only explicit individual shares are listed here. People who got access from a
+// group share (via_group set) are represented by the group in the group-share
+// list, not shown per-member — otherwise a large group floods this list, and
+// removing such a row wouldn't stick (the reconciler re-adds them).
+const collaborators = computed(() => people.value.filter((s) => !s.via_group));
 
-const card = computed(() => checkListsStore.get(props.checkListId));
-// Editable view is owner-only, so when editable the current user is the owner.
-const showSelfOwnerRow = computed(() => props.editable && isOwner(card.value));
 // Split the name from the "(you)" marker so the template can style the marker
 // (smaller + bold) distinctly, making clear it isn't part of the name.
 const ownerName = computed(() => {
@@ -127,11 +111,11 @@ const ownerHasName = computed(() => {
 
 const busyId = ref<string | null>(null);
 
-async function changeLevel(share: ShareReadType, permission: SharePermission) {
+async function changeLevel(share: PersonShare, permission: SharePermission) {
   if (permission === share.permission) return;
   busyId.value = share.user_id;
   try {
-    await shareStore.upsertShare(props.checkListId, share.user_id, permission);
+    await upsertShare(share.user_id, permission);
   } catch {
     toast.add({ title: "Could not change permission", color: "error" });
   } finally {
@@ -139,14 +123,11 @@ async function changeLevel(share: ShareReadType, permission: SharePermission) {
   }
 }
 
-async function revoke(share: ShareReadType) {
+async function revoke(share: PersonShare) {
   busyId.value = share.user_id;
   try {
-    await shareStore.revokeShare(props.checkListId, share.user_id);
-    toast.add({
-      title: `Removed ${share.display_name || share.user_name || "user"}`,
-      color: "success",
-    });
+    await revokeShare(share.user_id);
+    toast.add({ title: `Removed ${share.name}`, color: "success" });
   } catch {
     toast.add({ title: "Could not remove collaborator", color: "error" });
   } finally {

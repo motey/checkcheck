@@ -1,8 +1,8 @@
 # Issue #50: share labels with users and groups
 
 Branch: `feat/issue-50-share-labels`, stacked on `feat/issue-45-headings` (migration `0022`
-follows `0021`). Status: approved 2026-12-23. Packages 1 (own branch, PR #55), 2, 3,
-4 and 5 are done, package 6 is next.
+follows `0021`). Status: approved 2026-12-23. Packages 1 (own branch, PR #55,
+merged into this branch on 2026-12-24) to 6 are done, package 7 is next.
 
 ## Rules
 
@@ -231,6 +231,19 @@ Existing answers for `card_shared` and `card_invited` apply to them.
    Left for package 6: call `refreshLabelInvites` when the app starts (`NotificationBell.vue`
    does it for card invites) and `setOpen` of the label share store from the dialog.
 6. **Frontend, interface.**
+   **Done 2026-12-24.** How it works:
+   * The share dialogs of a card (`ShareModal/ShareModal.vue`) and a label
+     (`ShareModal/Label.vue`) use the same parts. `composables/useShareTarget.ts` gives these
+     parts one interface over the two share stores.
+   * `utils/labelPicker.ts` decides what the label picker of a card lists and which hint an
+     entry gets. The picker shows the card in the store and works offline.
+   * `utils/notificationText.ts` has the texts and click targets of the bell.
+   * Decided by Tim: the link of an invite shows the invite itself on the filtered board, with
+     Accept and Decline (`UnknownLabel.vue`). The same component says so when a label is gone
+     or no longer shared.
+   * Decided by Tim: leaving a label, and deleting a label that is shared, ask first.
+   * On a card the user only sees through a label, the server refuses "Leave list" (409). The
+     dialog names the label and explains the refusal.
 7. **Docs and full test run:** CHANGELOG, README, `SYNC_PROTOCOL.md`, seed data.
 
 ## Tests

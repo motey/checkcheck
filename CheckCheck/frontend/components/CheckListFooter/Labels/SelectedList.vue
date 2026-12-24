@@ -5,7 +5,10 @@
     <UIcon name="i-lucide-tags" class="shrink-0 opacity-60"></UIcon>
     <CheckListFooterLabelsItem
       v-for="label in labels"
-      :labelId="label.id"
+      :key="label.id"
+      :chip="label"
+      :isPrivate="isPrivateChip(checkList!, label.id)"
+      :showHint="showHints"
       :fallbackColor="checkListColor"
     />
   </div>
@@ -14,9 +17,12 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useCheckListsStore } from "@/stores/checklist";
+import { isPrivateChip } from "@/utils/labelRules";
 
 const props = defineProps({
   checkListId: { type: String, required: true },
+  // In the card editor there is room to spell out what is special about a chip.
+  showHints: { type: Boolean, default: false },
 });
 
 const checkListStore = useCheckListsStore();
