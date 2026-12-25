@@ -213,6 +213,11 @@ function isBulkItemsOp(op: Pick<OutboxOp, "kind">): boolean {
   return op.kind.startsWith("bulk_");
 }
 
+/** The heading whose section a bulk op acts on, if it is limited to one. */
+function sectionIdOf(op: OutboxOp): unknown {
+  return isBulkItemsOp(op) ? (op.request.body as Record<string, unknown> | undefined)?.section_id : undefined;
+}
+
 /**
  * Whether a queued edit must survive the delete of its item. An item's indentation
  * decides which item the ones below it belong to, and deleting an item turns its
@@ -244,6 +249,11 @@ export function coalesce(
     const hasUnlockedCreate = queue.some(
       (op) => op.entityId === incoming.entityId && cancelledByDelete(op) && !lockedSeqs.has(op.seq)
     );
+    // A section op needs its heading on the server, in the place it had back then. So
+    // everything about the heading stays queued, and the delete runs after it.
+    if (incoming.entityType === "item" && queue.some((op) => sectionIdOf(op) === incoming.entityId)) {
+      return [...queue, incoming];
+    }
     if (hasUnlockedCreate) {
       // Create never reached the server → drop the whole local history for this
       // entity and the delete itself. Cancelling a checklist create also cascades
@@ -272,11 +282,16 @@ export function coalesce(
     // A bulk item op writes the same fields, so an edit made after it must not be
     // folded into one queued before it: the bulk op would then replay last and win.
     const cardId = incoming.entityType === "item" ? incoming.request.pathParams?.checklist_id : undefined;
-    const lastBulk = queue.findLastIndex(
-      (op) => cardId !== undefined && isBulkItemsOp(op) && op.request.pathParams?.checklist_id === cardId
+    // Deleting an item outdents its subitems on the server, so the same goes for a
+    // position after an item delete.
+    const barrier = queue.findLastIndex(
+      (op) =>
+        cardId !== undefined &&
+        op.request.pathParams?.checklist_id === cardId &&
+        (isBulkItemsOp(op) || (incoming.kind === "position" && op.entityType === "item" && op.kind === "delete"))
     );
     const idx = queue.findIndex(
-      (op, i) => i > lastBulk && coalesceKey(op) === key && !lockedSeqs.has(op.seq)
+      (op, i) => i > barrier && coalesceKey(op) === key && !lockedSeqs.has(op.seq)
     );
     if (idx !== -1) {
       const existing = queue[idx]!;
