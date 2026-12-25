@@ -40,7 +40,7 @@ import { useUserStore } from "@/stores/user";
 import { useOutbox } from "@/composables/useOutbox";
 import { useSyncNotices } from "@/composables/useSyncNotices";
 import { useSync } from "@/composables/useSync";
-import { applyDelta } from "@/utils/localSnapshot";
+import { __resetTabCursorForTests, applyDelta } from "@/utils/localSnapshot";
 import { OfflineError, setConnectivity } from "@/utils/connectivity";
 
 const label = (id: string, over: any = {}): any => ({
@@ -126,6 +126,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await useOutbox().clearAll();
+  __resetTabCursorForTests();
 });
 
 const chips = (id: string) => useCheckListsStore().get(id)!.labels.map((l) => l.id);

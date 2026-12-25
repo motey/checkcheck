@@ -62,7 +62,7 @@ Authorization: Bearer <token>        (or session cookie)
 | param   | type            | meaning |
 |---------|-----------------|---------|
 | `since` | int (default 0) | The device’s cursor. `0` = full bootstrap (§6). |
-| `known` | csv of uuids    | Optional. The checklist ids the client currently has cached. Used **only** to compute `removed_checklist_ids` (access revocations, §7). Omit on the first pull. Unparseable ids are skipped, not rejected. |
+| `known` | csv of uuids    | Optional. The checklist ids the client currently has cached. Used to compute `removed_checklist_ids` (access revocations, §7) and to ship accessible cards the client is missing. Send it empty when no card is cached, omit it on the first pull. Unparseable ids are skipped, not rejected. |
 
 ### Response (`ChangesResponse`)
 
@@ -245,6 +245,11 @@ stateless, the client must tell the server what it still holds:
 - The server returns `removed_checklist_ids = known − currently-accessible −
   already-tombstoned`.
 - The client removes those cards from its stores.
+- The other way round, accessible cards that are missing from `known` are shipped in full
+  (card and all items), even if nothing changed. This brings back a card the client removed
+  on its own when the user keeps it: the server refused the delete, or a shared label still
+  gives access. Cards with a queued delete therefore belong into `known`, cards with a
+  queued create do not.
 
 The label itself is different: an ended label share keeps its row on the server, so it
 does have a seq, and the label is reported in `label_tombstones` (§3).
@@ -383,6 +388,8 @@ always pull once, since events emitted during the gap were missed.
    with** the rows it covers, in one transaction: a stored cursor that is ahead of the
    stored rows loses them for good, since the server does not send them again.
 3. Send cached ids as `known=` so revocations are reported (§7).
+   Clients with several tabs need one cursor per tab: it belongs to the board that tab
+   shows. A tab only stores its board if no newer one is stored already.
 4. Make all writes through the REST endpoints with **client-generated UUIDs**,
    queued in a persisted **outbox**; drain sequentially, retry on network/5xx, drop
    on 403/404/409/410 and surface it (§8). After a refused label, read the card again.

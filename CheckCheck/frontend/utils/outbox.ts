@@ -318,6 +318,13 @@ export function queuedCreateIds(
   return ids;
 }
 
+/** Entities with a queued delete: the user removed them here, the server still has them. */
+export function queuedDeleteIds(queue: readonly OutboxOp[], entityType: OutboxEntityType): Set<string> {
+  return new Set(
+    queue.filter((op) => op.entityType === entityType && op.kind === "delete").map((op) => op.entityId)
+  );
+}
+
 // ── Outbox-derived field guard (WI-11, review finding #2) ────────────────────
 //
 // A queued op is an undrained local edit: until it replays, the server row still

@@ -138,6 +138,16 @@ export const useSyncNotices = createSharedComposable(() => {
         reread.catch(() => {});
       }
       if (!firstInWindow(key)) return;
+      if (op.kind === "delete" && status === 409) {
+        // The pull above brings the card back.
+        toast.add({
+          title: "The list was not removed",
+          description: "You see it through a shared label. That can only be changed on the label.",
+          icon: "i-lucide-ban",
+          color: "error",
+        });
+        return;
+      }
       if (isCardCopyKind(op.kind)) {
         toast.add({
           title: `“${name}” couldn’t be created`,

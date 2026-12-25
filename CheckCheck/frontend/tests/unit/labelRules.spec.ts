@@ -3,6 +3,7 @@
 import { describe, it, expect } from "vitest";
 import {
   compareLabels,
+  isHeldByLabel,
   isPrivateChip,
   labelsForCopy,
   mayAttachLabel,
@@ -62,6 +63,16 @@ describe("removing a label", () => {
     expect(isPrivateChip(card("owner", [own]), "L")).toBe(false);
     expect(isPrivateChip({ my_permission: "view", labels: [own] }, "L")).toBe(true);
   });
+});
+
+it.each([
+  ["a card of somebody else in a shared label", card("view", [shared("view")]), true],
+  ["the label owner, card of a recipient", card("edit", [ownShared]), true],
+  ["an own card in a shared label", card("owner", [ownShared]), false],
+  ["a private chip of a shared label", card("edit", [ownShared], ["L"]), false],
+  ["a card shared directly", card("edit", [own], ["L"]), false],
+])("is the card held by a label: %s", (_, c, held) => {
+  expect(isHeldByLabel(c)).toBe(held);
 });
 
 describe("labels of a copy", () => {

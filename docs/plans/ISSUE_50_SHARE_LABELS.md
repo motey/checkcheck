@@ -31,7 +31,7 @@ merged into this branch on 2026-12-24) to 7 are done. Open: the pull request.
 |---|---|
 | `label_id`, `user_id` | primary key |
 | `permission` | `view`, `check`, `edit` |
-| `status` | `pending`, `accepted`, `declined`, `ended` |
+| `status` | `pending`, `accepted`, `declined`, `ended`, `left` (ended by the recipient) |
 | `via_group` | as on card shares: empty = individual share, which wins over a group share |
 | `sort_order` | position of the label in the recipient's own list |
 
@@ -249,6 +249,17 @@ Existing answers for `card_shared` and `card_invited` apply to them.
    delta pull is stored in one transaction with the cards it covers. A reload within 500 ms
    used to lose a card that had just arrived, which made `card-copy.spec.ts` fail now and then.
    The seed data has a label "Family" of `admin`, shared with `user1`, with a card of each.
+
+**Review fixes 2026-12-25**, before the merge:
+* A transfer removes private chips of the new owner for labels that are shared or offered to
+  somebody. They would have put the card into the label.
+* A copy works out its labels under the access lock. The board position goes in the same
+  transaction as the last access.
+* Status `left`: group shares do not bring a label back to somebody who left it. The owner
+  has to share it with the person or with a further group.
+* The feed ships accessible cards that are missing from `known`. "Delete forever" is not
+  offered on cards that a shared label holds.
+* Every tab has its own cursor and never stores a board older than the stored one.
 
 ## Tests
 

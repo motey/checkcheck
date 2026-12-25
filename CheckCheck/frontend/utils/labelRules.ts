@@ -70,6 +70,12 @@ export function sharedLabelsOfCard(card: LabelRuleCard): LabelType[] {
   return (card.labels ?? []).filter((label) => isSharedLabel(label) && !isPrivateChip(card, label.id));
 }
 
+/** Whether the user sees the card of somebody else through a shared label. That access
+ *  cannot be ended on the card, so deleting or leaving the card would not remove it. */
+export function isHeldByLabel(card: LabelRuleCard): boolean {
+  return card.my_permission !== "owner" && sharedLabelsOfCard(card).length > 0;
+}
+
 /** The owner's cards and chips of one label, for the share dialog. */
 export type LabelCardCounts = {
   /** Cards everybody in the label sees: their owner put the label on them. */

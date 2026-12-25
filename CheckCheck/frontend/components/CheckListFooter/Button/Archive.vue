@@ -1,5 +1,6 @@
 <template>
-  <UTooltip :text="isArchived ? 'Delete forever' : 'Archive'" :popper="{ arrow: true }">
+  <!-- An archived card that a shared label holds stays: only the label can take it away. -->
+  <UTooltip v-if="!isArchived || !heldByLabel" :text="isArchived ? 'Delete forever' : 'Archive'" :popper="{ arrow: true }">
     <CheckListColoredButton
       variant="ghost"
       :padded="false"
@@ -42,6 +43,7 @@
 import { computed, ref } from "vue";
 import { useCheckListsStore } from "@/stores/checklist";
 import { useAppRoute } from "~/composables/useAppRoute";
+import { isHeldByLabel } from "@/utils/labelRules";
 
 const checkListsStore = useCheckListsStore();
 const toast = useToast();
@@ -60,6 +62,8 @@ const checkList = computed(() => checkListsStore.get(props.checkListId));
 // trash button deletes forever, a live card's soft-archives. This is correct in
 // both the board preview and the open editor.
 const isArchived = computed(() => checkList.value?.position.archived ?? false);
+
+const heldByLabel = computed(() => !!checkList.value && isHeldByLabel(checkList.value));
 
 const confirmOpen = ref(false);
 const deleting = ref(false);

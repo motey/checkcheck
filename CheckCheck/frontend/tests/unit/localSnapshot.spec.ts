@@ -37,6 +37,7 @@ const h = vi.hoisted(() => {
   const labelStore = { labels: [] as any[] };
   const outbox = {
     queuedCreateIds: vi.fn((_t: string) => new Set<string>()),
+    queuedDeleteIds: vi.fn((_t: string) => new Set<string>()),
     fieldGuard: vi.fn(() => ({ isEditing: () => false })),
     reconcileResync: vi.fn(async (_known: ReadonlySet<string>) => [] as any[]),
     clearAll: vi.fn(async () => {}),
@@ -77,7 +78,7 @@ vi.mock("@/utils/snapshotDb", () => ({
 // `pullAndApply` can reach the mocked `$checkapi` transport.
 vi.stubGlobal("useNuxtApp", () => ({ $checkapi: h.checkapi }));
 
-import { applyDelta, runBackgroundSync } from "@/utils/localSnapshot";
+import { __resetTabCursorForTests, applyDelta, runBackgroundSync } from "@/utils/localSnapshot";
 import { onSyncNotice, type SyncNotice } from "@/utils/syncNotices";
 import { __resetSyncStatusForTests } from "@/utils/syncStatus";
 
@@ -144,6 +145,8 @@ beforeEach(async () => {
   h.labelStore.labels = [];
   vi.clearAllMocks();
   h.outbox.queuedCreateIds.mockImplementation(() => new Set<string>());
+  h.outbox.queuedDeleteIds.mockImplementation(() => new Set<string>());
+  __resetTabCursorForTests();
   h.outbox.fieldGuard.mockImplementation(() => ({ isEditing: () => false }));
   h.outbox.reconcileResync.mockImplementation(async () => []);
   h.cursor.value = 0;
@@ -190,7 +193,22 @@ describe("applyDelta known= assembly", () => {
     expect((opts as any).query.since).toBe(0);
   });
 
-  it("omits the known param entirely when no cards are cached", async () => {
+  it("sends cards with a queued delete, so the server does not ship them again", async () => {
+    h.checkListStore.checkLists = [CL("a")];
+    h.outbox.queuedDeleteIds.mockImplementation(() => new Set(["gone"]));
+    h.checkapi.mockResolvedValue(delta());
+    await applyDelta(PINIA);
+    expect((h.checkapi.mock.calls[0]![1] as any).query.known).toBe("a,gone");
+  });
+
+  it("sends an empty known param when the last card is gone", async () => {
+    h.cursor.value = 5;
+    h.checkapi.mockResolvedValue(delta({ next_cursor: 5 }));
+    await applyDelta(PINIA);
+    expect((h.checkapi.mock.calls[0]![1] as any).query.known).toBe("");
+  });
+
+  it("omits the known param on the first pull", async () => {
     h.checkapi.mockResolvedValue(delta());
     await applyDelta(PINIA);
     const [, opts] = h.checkapi.mock.calls[0]!;
@@ -213,6 +231,17 @@ describe("applyDelta cursor walk", () => {
     expect((h.checkapi.mock.calls[1]![1] as any).query.since).toBe(10);
     expect(await readCursor()).toBe(10);
     expect(h.checkListStore.checkLists.map((c) => c.id)).toEqual(["x"]);
+  });
+
+  it("pulls from the cursor of this tab when another tab is ahead", async () => {
+    h.checkapi.mockResolvedValue(delta({ next_cursor: 5 }));
+    await applyDelta(PINIA);
+    // Another tab pulls and stores its board.
+    h.cursor.value = 9;
+    h.checkapi.mockClear();
+    h.checkapi.mockResolvedValue(delta({ next_cursor: 9 }));
+    expect(await applyDelta(PINIA, { sinceSeq: 9 })).toBe(true);
+    expect((h.checkapi.mock.calls[0]![1] as any).query.since).toBe(5);
   });
 
   it("stops (one call) when the first delta is already empty", async () => {

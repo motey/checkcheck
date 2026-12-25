@@ -140,4 +140,32 @@ test.describe("local-first persistence", () => {
     await page.waitForSelector("[data-testid=checklist-board]");
     await expect(page.locator(`[data-card-id="${cl.id}"]`)).toBeVisible({ timeout: 5_000 });
   });
+
+  // All tabs share the stored board and its cursor. A tab that missed something must not
+  // take over the cursor of the others, nor store its older board next to it.
+  test("a tab that was cut off catches up and does not spoil the stored board", async ({ page, context }) => {
+    await page.goto("/");
+    await page.waitForSelector("[data-testid=checklist-board]");
+    await waitForSyncLive(page);
+    const other = await context.newPage();
+    await other.goto("/");
+    await waitForSyncLive(other);
+
+    await page.route("**/api/changes**", (route) => route.abort());
+    const cl = await apiPost(other, "/api/checklist", { name: `Missed-${Date.now()}` });
+    cleanup.push(cl.id);
+    await expect(other.locator(`[data-card-id="${cl.id}"]`)).toBeVisible();
+    await expect.poll(() => snapshotHasCard(other, cl.id), { timeout: 8_000 }).toBe(true);
+    await expect(page.locator(`[data-card-id="${cl.id}"]`)).toHaveCount(0);
+
+    await page.unroute("**/api/changes**");
+    // What the app does when somebody comes back to the tab.
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(page.locator(`[data-card-id="${cl.id}"]`)).toBeVisible();
+    expect(await snapshotHasCard(page, cl.id)).toBe(true);
+    await page.reload();
+    await expect(page.locator(`[data-card-id="${cl.id}"]`)).toBeVisible();
+    await other.goto("about:blank");
+    await other.close();
+  });
 });

@@ -1,3 +1,4 @@
+import { checklistDeleteOp } from "@/utils/outboxOps";
 import { describe, it, expect, vi } from "vitest";
 import {
   OutboxEngine,
@@ -11,6 +12,7 @@ import {
   partitionResync,
   pendingChecklistIds,
   queuedCreateIds,
+  queuedDeleteIds,
   type OutboxEvent,
   type OutboxOp,
   type OutboxOpInput,
@@ -253,6 +255,10 @@ describe("queuedCreateIds", () => {
     // offline-created card as revoked before its create drains.
     expect(queuedCreateIds(queue, "checklist")).toEqual(new Set(["cl-new"]));
     expect(queuedCreateIds(queue, "item")).toEqual(new Set(["i1"]));
+    expect(queuedDeleteIds(queue, "checklist")).toEqual(new Set());
+    queue.push(op(5, checklistDeleteOp("cl-old")));
+    expect(queuedDeleteIds(queue, "checklist")).toEqual(new Set(["cl-old"]));
+    expect(queuedDeleteIds(queue, "item")).toEqual(new Set());
   });
 });
 

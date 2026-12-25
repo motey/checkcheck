@@ -6,6 +6,7 @@ import {
   outboxFieldGuard,
   pendingChecklistIds,
   queuedCreateIds,
+  queuedDeleteIds,
   type OutboxEntityType,
   type OutboxEvent,
   type OutboxOp,
@@ -139,6 +140,9 @@ export const useOutbox = createSharedComposable(() => {
      */
     queuedCreateIds: (entityType: OutboxEntityType): Set<string> =>
       queuedCreateIds(engine.queue, entityType),
+    /** Entity ids with an undrained `delete`: the server still has them. */
+    queuedDeleteIds: (entityType: OutboxEntityType): Set<string> =>
+      queuedDeleteIds(engine.queue, entityType),
     /**
      * An `EditGuard` over the current queue — protects fields with an undrained
      * op so a delta for a *different* field of the same row doesn't revert them

@@ -59,9 +59,10 @@ def _parse_known_ids(known: Optional[str]) -> List[uuid.UUID]:
         "restored DB) returns `full_resync=true` with the full accessible state.\n\n"
         "**Access changes** — cards the caller just gained access to are shipped "
         "in full (card + all items), since their rows predate the grant. Cards the "
-        "caller lost access to are returned in `removed_checklist_ids`; to compute "
+        "caller lost access to are returned in `removed_checklist_ids`. To compute "
         "that, pass the ids the client currently caches as a comma-separated "
-        "`known` query param."
+        "`known` query param. Accessible cards missing from `known` are shipped in "
+        "full as well."
     ),
 )
 async def get_changes(
@@ -73,8 +74,9 @@ async def get_changes(
         None,
         description=(
             "Comma-separated checklist ids the client currently has cached. Used "
-            "to compute removed_checklist_ids (access revocations). Omit on the "
-            "first pull."
+            "to compute removed_checklist_ids (access revocations) and to ship "
+            "accessible cards the client is missing. Send it empty when no card is "
+            "cached. Omit on the first pull."
         ),
     ),
     checklist_crud: CheckListCRUD = Depends(CheckListCRUD.get_crud),
@@ -114,6 +116,12 @@ async def get_changes(
             user_id=user_id, since=since
         )
     ) & accessible_ids
+    # Accessible cards the client does not have, although its cursor says so: it removed
+    # one on its own and the server refused, or the access did not end with that. Nothing
+    # changed here, so only the whole card brings it back.
+    known_ids = None if known is None else _parse_known_ids(known)
+    if known_ids is not None:
+        gain_ids |= accessible_ids - set(known_ids)
 
     # Cards whose card-level state (row / this user's position / labels /
     # collaborator permission) changed. Union with gain_ids for the card-level
@@ -171,7 +179,7 @@ async def get_changes(
     tombstone_set = set(checklist_tombstones)
     removed_checklist_ids = [
         kid
-        for kid in _parse_known_ids(known)
+        for kid in known_ids or []
         if kid not in accessible_ids and kid not in tombstone_set
     ]
 

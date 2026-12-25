@@ -124,6 +124,29 @@ def test_feed_when_the_label_is_offered_again(users):
     assert label not in ben.device.labels
 
 
+@requires_invite_off
+@pytest.mark.parametrize("direct", [False, True])
+def test_feed_brings_back_a_card_the_device_removed(users, direct):
+    """The app removes a card before the server answers. If the user keeps it because of
+    the label, the next pull has to deliver all of it, although nothing changed."""
+    anna, ben, _ = users
+    label = anna.label()
+    card = anna.card(labels=[label])
+    item = anna.req(f"api/checklist/{card}/item", "post", b={"text": "milk"})["id"]
+    if direct:
+        anna.share_card(card, ben, "edit")
+    anna.share(label, ben, "view")
+    ben.device.pull()
+    assert ben.device.pull()["checklists"] == []
+
+    ben.req(f"api/checklist/{card}", "delete", 204 if direct else 409)
+    del ben.device.cards[card]
+    feed = ben.device.pull()
+    assert ben.device.cards == ben.board() and card in ben.device.cards
+    assert [i["id"] for i in feed["items"]] == [item]
+    assert ben.device.pull()["checklists"] == []
+
+
 def test_feed_carries_the_own_order(users):
     anna, ben, _ = users
     shared, own = anna.label("shared"), ben.label("own")

@@ -3617,7 +3617,7 @@
           "Label Sharing"
         ],
         "summary": "Share Label With Group",
-        "description": "Share a label with an OIDC group, or change the level. A living share: current members get it now, later ones with their next login, and who leaves the group loses it. An individual share wins over a group share. Owner only.",
+        "description": "Share a label with an OIDC group, or change the level. A living share: current members get it now, later ones with their next login, and who leaves the group loses it. An individual share wins over a group share. Who left the label on their own only gets it back when the owner shares it with them or with a further group. Owner only.",
         "operationId": "share_label_with_group_api_label__label_id__shares_group__group__put",
         "security": [
           {
@@ -7753,7 +7753,7 @@
           "Client Sync"
         ],
         "summary": "Get Changes",
-        "description": "Delta feed (2.0 sync). Returns everything visible to the caller that changed since their cursor.\n\n**Cursor** \u2014 pass the previous response's `next_cursor` as `since` (start at `0` for a fresh device). The cursor is a global, server-set, strictly monotonic `server_seq` stamped on every syncable write; it is client-owned and per-device (the server keeps no per-client state). A `since` greater than the server's high-water mark (client ahead of a reset/restored DB) returns `full_resync=true` with the full accessible state.\n\n**Access changes** \u2014 cards the caller just gained access to are shipped in full (card + all items), since their rows predate the grant. Cards the caller lost access to are returned in `removed_checklist_ids`; to compute that, pass the ids the client currently caches as a comma-separated `known` query param.",
+        "description": "Delta feed (2.0 sync). Returns everything visible to the caller that changed since their cursor.\n\n**Cursor** \u2014 pass the previous response's `next_cursor` as `since` (start at `0` for a fresh device). The cursor is a global, server-set, strictly monotonic `server_seq` stamped on every syncable write; it is client-owned and per-device (the server keeps no per-client state). A `since` greater than the server's high-water mark (client ahead of a reset/restored DB) returns `full_resync=true` with the full accessible state.\n\n**Access changes** \u2014 cards the caller just gained access to are shipped in full (card + all items), since their rows predate the grant. Cards the caller lost access to are returned in `removed_checklist_ids`. To compute that, pass the ids the client currently caches as a comma-separated `known` query param. Accessible cards missing from `known` are shipped in full as well.",
         "operationId": "get_changes_api_changes_get",
         "security": [
           {
@@ -7786,10 +7786,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Comma-separated checklist ids the client currently has cached. Used to compute removed_checklist_ids (access revocations). Omit on the first pull.",
+              "description": "Comma-separated checklist ids the client currently has cached. Used to compute removed_checklist_ids (access revocations) and to ship accessible cards the client is missing. Send it empty when no card is cached. Omit on the first pull.",
               "title": "Known"
             },
-            "description": "Comma-separated checklist ids the client currently has cached. Used to compute removed_checklist_ids (access revocations). Omit on the first pull."
+            "description": "Comma-separated checklist ids the client currently has cached. Used to compute removed_checklist_ids (access revocations) and to ship accessible cards the client is missing. Send it empty when no card is cached. Omit on the first pull."
           }
         ],
         "responses": {
@@ -10121,7 +10121,7 @@
           "status"
         ],
         "title": "LabelShareRead",
-        "description": "One recipient of a label. Ended shares are not listed."
+        "description": "One recipient of a label. Shares that are over are not listed."
       },
       "LabelShareStatus": {
         "type": "string",
@@ -10129,7 +10129,8 @@
           "pending",
           "accepted",
           "declined",
-          "ended"
+          "ended",
+          "left"
         ],
         "title": "LabelShareStatus"
       },

@@ -8,7 +8,7 @@ import { useReminderStore } from "@/stores/reminder";
 import { useUserStore } from "@/stores/user";
 import { usePublicConfigStore } from "@/stores/publicConfig";
 import {
-  readSnapshot,
+  readSnapshots,
   writeSnapshots,
   readCursor,
   writeCursor,
@@ -102,17 +102,33 @@ function serialize<T>(value: T): T {
  * local-first plugin awaits this.
  */
 export async function hydrateStores(pinia: Pinia): Promise<void> {
-  await Promise.all(
-    SPECS.map(async (spec) => {
-      try {
-        const data = await readSnapshot<Record<string, unknown>>(spec.id);
-        if (data) spec.use(pinia).$patch(data);
-      } catch (err) {
-        console.warn(`[localFirst] failed to hydrate store "${spec.id}"`, err);
-      }
-    })
-  );
+  const { snapshots, cursor } = await readSnapshots(SPECS.map((spec) => spec.id));
+  for (const spec of SPECS) {
+    try {
+      const data = snapshots[spec.id];
+      if (data) spec.use(pinia).$patch(data);
+    } catch (err) {
+      console.warn(`[localFirst] failed to hydrate store "${spec.id}"`, err);
+    }
+  }
+  tabCursor = cursor;
 }
+
+/**
+ * The cursor of the board in the stores of THIS tab. The stored cursor belongs to the
+ * stored board, and all tabs share that: another tab may have pulled changes this one has
+ * not seen. Pulling from the stored cursor would skip them here for good. `null` until
+ * the stores are hydrated.
+ */
+let tabCursor: number | null = null;
+
+/** Test-only: forget the cursor of the previous test. */
+export function __resetTabCursorForTests(): void {
+  tabCursor = null;
+}
+
+/** The stores a delta writes to. They are stored along with its cursor. */
+const BOARD_STORES = ["checkList", "checkListitem", "checkListLabelStore"];
 
 /**
  * Wire debounced persistence: a Pinia plugin that, for each snapshotted store,
@@ -129,7 +145,10 @@ export function registerSnapshotPersistence(pinia: Pinia): void {
     watchDebounced(
       () => spec.pick(store.$state),
       (slice) => {
-        void writeSnapshots({ [store.$id]: serialize(slice) });
+        // A tab that is behind must not replace the board a newer one has stored. Its own
+        // writes are safe in the outbox, and it stores its board again once it caught up.
+        const coveredSeq = BOARD_STORES.includes(store.$id) ? (tabCursor ?? 0) : undefined;
+        void writeSnapshots({ [store.$id]: serialize(slice) }, coveredSeq);
       },
       { deep: true, debounce: 500, maxWait: 2000 }
     );
@@ -173,7 +192,8 @@ export async function reconcileAccount(pinia: Pinia, userId: string): Promise<bo
   if (owner && owner !== userId) {
     // Someone else logged in on this browser — invalidate everything the previous
     // user left behind before it is read or drained under the new session.
-    await dropSnapshot(); // clears snapshot + cursor (readCursor → 0 → since=0 pull)
+    await dropSnapshot(); // clears snapshot + cursor
+    tabCursor = 0; // since=0 pull
     try {
       await useOutbox().clearAll();
     } catch (err) {
@@ -202,6 +222,7 @@ export async function reconcileAccount(pinia: Pinia, userId: string): Promise<bo
  */
 export async function clearLocalState(): Promise<void> {
   await dropSnapshot();
+  tabCursor = 0;
   clearOwnWrites();
   try {
     await useOutbox().clearAll();
@@ -213,7 +234,7 @@ export async function clearLocalState(): Promise<void> {
 // ── Delta application (WI-10) ────────────────────────────────────────────────
 //
 // The single read path for server truth once the localFirst flag is on: pull
-// GET /api/changes from the persisted cursor and fold the result into the live
+// GET /api/changes from the cursor of this tab and fold the result into the live
 // stores (upsert rows, drop tombstones + revoked cards, persist the new cursor).
 // Driven on boot (runBackgroundSync), on the SSE `changes_available` poke, and
 // on SSE reconnect (composables/useSync.ts) — replacing the legacy per-entity
@@ -237,11 +258,10 @@ function isEmptyDelta(res: ChangesResponseType): boolean {
   );
 }
 
-/** The stores a delta writes to, as they have to be stored along with its cursor. */
+/** The board of this tab, as it has to be stored along with its cursor. */
 function deltaSnapshots(pinia: Pinia): Record<string, unknown> {
-  const stores = ["checkList", "checkListitem", "checkListLabelStore"];
   return Object.fromEntries(
-    stores.map((id) => {
+    BOARD_STORES.map((id) => {
       const spec = SPEC_BY_ID.get(id)!;
       return [id, serialize(spec.pick(spec.use(pinia)))];
     })
@@ -409,12 +429,13 @@ async function rebuildFromFull(pinia: Pinia, res: ChangesResponseType): Promise<
     await checkListStore._sort();
   }
 
+  tabCursor = res.next_cursor;
   await writeCursor(res.next_cursor, deltaSnapshots(pinia));
   void checkListStore.fetchCounts();
 }
 
 /**
- * One cursor-walk: pull from the persisted cursor and apply until the delta is
+ * One cursor-walk: pull from the cursor of this tab and apply until the delta is
  * empty. Returns whether the pull reached the server and converged — `false`
  * means an offline / error attempt (the caller's last-synced clock must not
  * advance). "Already caught up" counts as a successful sync.
@@ -422,7 +443,7 @@ async function rebuildFromFull(pinia: Pinia, res: ChangesResponseType): Promise<
 async function pullAndApply(pinia: Pinia, opts?: { sinceSeq?: number }): Promise<boolean> {
   const { $checkapi } = useNuxtApp();
   const checkListStore = useCheckListsStore(pinia);
-  let since = await readCursor();
+  let since = tabCursor ?? (await readCursor());
 
   // Poke skip (§9b): the poke carries the server's high-water mark; if it is not
   // ahead of our cursor we are already caught up — no request needed.
@@ -436,21 +457,23 @@ async function pullAndApply(pinia: Pinia, opts?: { sinceSeq?: number }): Promise
     // but never a card whose `create` op is still queued in the outbox: the
     // server doesn't know it yet, so it would come back in
     // `removed_checklist_ids` and we would delete our own optimistic card.
+    // Cards with a queued delete count as known: the server ships accessible cards that
+    // are missing here, and these are missing on purpose.
     const pendingCreates = useOutbox().queuedCreateIds("checklist");
-    const known = checkListStore.checkLists
-      .map((c) => c.id)
-      .filter((id) => !pendingCreates.has(id))
-      .join(",");
+    const known = [
+      ...checkListStore.checkLists.map((c) => c.id).filter((id) => !pendingCreates.has(id)),
+      ...useOutbox().queuedDeleteIds("checklist"),
+    ].join(",");
     let res: ChangesResponseType;
     try {
       res = (await $checkapi("/api/changes", {
         method: "get",
-        query: { since, ...(known ? { known } : {}) },
+        query: { since, ...(since > 0 || known ? { known } : {}) },
         // We own the outcome (best-effort background pull) — no generic toast.
         skipErrorToast: true,
       })) as ChangesResponseType;
     } catch (err) {
-      // Offline / server error — the stored cursor stands; retried on the next
+      // Offline / server error — the cursor stands; retried on the next
       // boot, poke, or reconnect.
       console.warn("[localFirst] delta pull failed", err);
       return false;
@@ -468,6 +491,7 @@ async function pullAndApply(pinia: Pinia, opts?: { sinceSeq?: number }): Promise
     // delta for another field of a row with a pending local edit doesn't revert it.
     const guard = combineGuards(defaultEditGuard, useOutbox().fieldGuard());
     const summary = mergeDelta(deltaTarget(pinia), res, guard);
+    tabCursor = res.next_cursor;
     // Surface concurrent edits (the local value was kept; LWW converges on drain).
     for (const c of summary.conflicts) {
       emitSyncNotice({ type: "conflict", entity: c.kind, id: c.id, field: c.field });
@@ -582,7 +606,7 @@ export function applyDelta(pinia: Pinia, opts?: { sinceSeq?: number }): Promise<
 
 /**
  * Boot delta pull (called from pages/index.vue after hydration). Now the real
- * apply path (WI-10): advances from the persisted cursor and folds the delta
+ * apply path (WI-10): advances from the cursor of this tab and folds the delta
  * into the stores. Kept as a named wrapper so the boot call site reads clearly.
  */
 export async function runBackgroundSync(pinia: Pinia): Promise<void> {

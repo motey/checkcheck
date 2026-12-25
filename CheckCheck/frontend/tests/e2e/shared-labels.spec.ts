@@ -135,6 +135,23 @@ test.describe("shared labels", () => {
     await expect(cardOnBoard(user, theirs.name)).toHaveCount(0);
   });
 
+  test("an archived card of a shared label can be restored, not deleted", async ({ page, browser }) => {
+    const tag = Date.now();
+    const food = await label(page, `Archive-${tag}`);
+    const theirs = await card(page, `Archived-${tag}`, food.id);
+    await shareLabel(page, food.id, "edit");
+    const user = await secondSession(browser);
+    await cardOnBoard(user, theirs.name).getByTestId("card-title").click();
+    await user.getByRole("dialog").getByTestId("card-archive").click();
+    await expect(cardOnBoard(user, theirs.name)).toHaveCount(0);
+
+    await user.goto("/?archived=true");
+    await cardOnBoard(user, theirs.name).getByTestId("card-title").click();
+    const editor = user.getByRole("dialog");
+    await expect(editor.getByTestId("card-restore")).toBeVisible();
+    await expect(editor.getByTestId("card-delete-forever")).toHaveCount(0);
+  });
+
   test("a label on the card of somebody else stays a private chip", async ({ page, browser }) => {
     const tag = Date.now();
     const user = await secondSession(browser);
