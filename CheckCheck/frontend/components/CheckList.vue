@@ -47,7 +47,8 @@
       :padded="false"
       :disabled="!canEdit"
       placeholder="Enter a checklist title..."
-      v-model="localName"
+      :model-value="localName"
+      @update:model-value="(v: string | number) => onFieldInput('name', String(v))"
       :class="fullscreen ? '' : 'pr-16'"
       class="flex-none w-full text-xl sm:text-2xl font-semibold"
       @focus="onFieldFocus('name')"
@@ -70,7 +71,8 @@
            `/p/<token>` viewer). The editGuard marks stay here, in the surface. -->
       <CardPartsNotesField
         v-if="editModeActive"
-        v-model="localText"
+        :model-value="localText"
+        @update:model-value="(v: string) => onFieldInput('text', v)"
         :can-edit="canEdit"
         @focus="onFieldFocus('text')"
         @blur="onFieldBlur('text')"
@@ -309,8 +311,12 @@ const queueFieldWrite = useDebouncedCardFields((field, value) => {
   void checkListsStore.update(checkList.value.id, { [field]: value });
 });
 
-watch(localName, (n) => queueFieldWrite("name", n));
-watch(localText, (t) => queueFieldWrite("text", t));
+// Only what the user types is written. A value that came from the store must not go back:
+// it would overwrite a newer one, above all from a device that was offline.
+function onFieldInput(field: "name" | "text", value: string) {
+  (field === "name" ? localName : localText).value = value;
+  queueFieldWrite(field, value);
+}
 
 </script>
 

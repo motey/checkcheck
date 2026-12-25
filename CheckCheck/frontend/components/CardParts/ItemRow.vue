@@ -71,7 +71,8 @@
     <UTextarea
       ref="textareaComp"
       :placeholder="placeholder"
-      v-model="localText"
+      :model-value="localText"
+      @update:model-value="onInput"
       v-if="editMode && editingText && canEdit"
       variant="none"
       autoresize
@@ -388,17 +389,20 @@ watch(
 // Typing "# " at the start of an item turns it into a heading, as in Markdown.
 const HEADING_SHORTCUT = /^# /;
 
-watch(localText, (t) => {
-  if (textFocused.value && props.canEdit && !heading.value && HEADING_SHORTCUT.test(t)) {
-    const text = t.replace(HEADING_SHORTCUT, "");
+/** The user typed. Only this is emitted, never a text that came from the source: sending
+ *  that back would overwrite a newer one, above all from a device that was offline. */
+function onInput(value: string | number) {
+  let text = String(value);
+  localText.value = text;
+  if (props.canEdit && !heading.value && HEADING_SHORTCUT.test(text)) {
+    text = text.replace(HEADING_SHORTCUT, "");
     emit("set-kind", "heading", text);
-    // Comes back here and is emitted as a normal text update, which replaces the "#"
-    // an adapter may still have waiting in its debounce.
     localText.value = text;
-    return;
+    // The update below also replaces the "#" an adapter may still have waiting in its
+    // debounce.
   }
-  emit("update:text", t);
-});
+  emit("update:text", text);
+}
 </script>
 
 <style scoped>
