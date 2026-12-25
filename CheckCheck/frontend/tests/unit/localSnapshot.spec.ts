@@ -45,10 +45,12 @@ const h = vi.hoisted(() => {
   // In-memory stand-in for the snapshotDb cursor (fake-indexeddb hangs under
   // vitest fake timers, and we need fake timers for the debounced preview test).
   const cursor = { value: 0 };
+  // What was stored in the same call as the cursor.
+  const stored = { value: null as Record<string, any> | null };
   const dropSnapshot = vi.fn(async () => {
     cursor.value = 0;
   });
-  return { checkListStore, itemStore, labelStore, outbox, checkapi, cursor, dropSnapshot };
+  return { checkListStore, itemStore, labelStore, outbox, checkapi, cursor, stored, dropSnapshot };
 });
 
 vi.mock("@/stores/checklist", () => ({ useCheckListsStore: () => h.checkListStore }));
@@ -59,8 +61,9 @@ vi.mock("@/stores/publicConfig", () => ({ usePublicConfigStore: () => ({ config:
 vi.mock("@/composables/useOutbox", () => ({ useOutbox: () => h.outbox }));
 vi.mock("@/utils/snapshotDb", () => ({
   readCursor: async () => h.cursor.value,
-  writeCursor: async (c: number) => {
+  writeCursor: async (c: number, snapshots: Record<string, any>) => {
     h.cursor.value = c;
+    h.stored.value = snapshots;
   },
   dropSnapshot: h.dropSnapshot,
   // Unused by the read path under test, but imported by localSnapshot's module.
@@ -144,6 +147,7 @@ beforeEach(async () => {
   h.outbox.fieldGuard.mockImplementation(() => ({ isEditing: () => false }));
   h.outbox.reconcileResync.mockImplementation(async () => []);
   h.cursor.value = 0;
+  h.stored.value = null;
   __resetSyncStatusForTests();
 });
 
@@ -215,6 +219,31 @@ describe("applyDelta cursor walk", () => {
     h.checkapi.mockResolvedValue(delta({ next_cursor: 0 }));
     await applyDelta(PINIA);
     expect(h.checkapi).toHaveBeenCalledTimes(1);
+  });
+
+  it("stores the cards, items and labels a delta brought together with its cursor", async () => {
+    // Fully loaded, so no debounced preview refresh is left running for the next test.
+    h.itemStore.checklistWasFullLoadedOnce = { x: true };
+    h.checkapi
+      .mockResolvedValueOnce(
+        delta({ checklists: [CL("x")], items: [ITEM("i", "x")], labels: [{ id: "l" }], next_cursor: 10 })
+      )
+      // Fails, so what is stored can only come from the first page.
+      .mockRejectedValueOnce(new Error("page reloaded"));
+
+    await applyDelta(PINIA);
+
+    expect(await readCursor()).toBe(10);
+    expect(h.stored.value!.checkList.checkLists.map((c: any) => c.id)).toEqual(["x"]);
+    expect(h.stored.value!.checkListitem.checkListsItems.x.map((i: any) => i.id)).toEqual(["i"]);
+    expect(h.stored.value!.checkListLabelStore.labels.map((l: any) => l.id)).toEqual(["l"]);
+  });
+
+  it("stores the rebuilt board together with the cursor after a full resync", async () => {
+    h.checkapi.mockResolvedValue(delta({ full_resync: true, checklists: [CL("y")], next_cursor: 12 }));
+    await applyDelta(PINIA);
+    expect(await readCursor()).toBe(12);
+    expect(h.stored.value!.checkList.checkLists.map((c: any) => c.id)).toEqual(["y"]);
   });
 
   it("leaves the cursor untouched when the pull fails (offline)", async () => {

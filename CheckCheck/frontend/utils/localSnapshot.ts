@@ -237,6 +237,17 @@ function isEmptyDelta(res: ChangesResponseType): boolean {
   );
 }
 
+/** The stores a delta writes to, as they have to be stored along with its cursor. */
+function deltaSnapshots(pinia: Pinia): Record<string, unknown> {
+  const stores = ["checkList", "checkListitem", "checkListLabelStore"];
+  return Object.fromEntries(
+    stores.map((id) => {
+      const spec = SPEC_BY_ID.get(id)!;
+      return [id, serialize(spec.pick(spec.use(pinia)))];
+    })
+  );
+}
+
 /** Live store slices as the deltaApply target (mutating these is reactive). */
 function deltaTarget(pinia: Pinia): DeltaTarget {
   const itemStore = useCheckListsItemStore(pinia);
@@ -398,7 +409,7 @@ async function rebuildFromFull(pinia: Pinia, res: ChangesResponseType): Promise<
     await checkListStore._sort();
   }
 
-  await writeCursor(res.next_cursor);
+  await writeCursor(res.next_cursor, deltaSnapshots(pinia));
   void checkListStore.fetchCounts();
 }
 
@@ -473,7 +484,7 @@ async function pullAndApply(pinia: Pinia, opts?: { sinceSeq?: number }): Promise
       (clId) => !itemStore.checklistWasFullLoadedOnce[clId]
     );
     if (previewTouched.length) schedulePreviewCountsRefresh(pinia, previewTouched);
-    await writeCursor(res.next_cursor);
+    await writeCursor(res.next_cursor, deltaSnapshots(pinia));
     if (changedLabelIds.length) emitLabelsChanged(changedLabelIds);
 
     // Converged: the delta is empty and the cursor didn't advance past where we

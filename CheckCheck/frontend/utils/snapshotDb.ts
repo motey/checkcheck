@@ -99,9 +99,13 @@ export async function readCursor(): Promise<number> {
   }
 }
 
-/** Persist the sync cursor (`next_cursor` from GET /api/changes). */
-export async function writeCursor(cursor: number): Promise<void> {
-  await writeSnapshots({ [CURSOR_KEY]: cursor });
+/**
+ * Persist the sync cursor (`next_cursor` from GET /api/changes) together with the store
+ * state it covers, in one transaction. A cursor ahead of the stored state loses data: the
+ * server never sends those rows again.
+ */
+export async function writeCursor(cursor: number, snapshots: Record<string, unknown>): Promise<void> {
+  await writeSnapshots({ ...snapshots, [CURSOR_KEY]: cursor });
 }
 
 /** The user id this local cache belongs to (null on a fresh device — Chunk A1). */

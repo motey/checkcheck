@@ -73,6 +73,10 @@ configuration changes.
   could fail with a server error.
 - Right after "Check all" or "Uncheck all", for the whole card or a section, the
   check marks could briefly jump back. A click at that moment did the opposite.
+- A card that had just arrived, for example a new copy or one from another device,
+  could be missing after reloading the page at that very moment. It then stayed
+  missing in this browser, and the app asked the server for the same page of cards
+  over and over.
 - The bell and the list of invites showed times that were off by the time zone. A
   new notification could say "1h ago".
 
