@@ -2,11 +2,10 @@ import { createSharedComposable } from "@vueuse/core";
 import { onSyncNotice, type SyncNotice } from "@/utils/syncNotices";
 import { useOutbox } from "@/composables/useOutbox";
 import { useCheckListsStore } from "@/stores/checklist";
-import { useCheckListsItemStore } from "@/stores/checklist_item";
 import { isLocalFirstEnabled } from "@/utils/localFirst";
 import { useCheckListsLabelStore } from "@/stores/label";
-import { applyDelta, reloadCard } from "@/utils/localSnapshot";
-import { isCardCopyKind, type OutboxEvent, type OutboxOp } from "@/utils/outbox";
+import { applyDelta, hasItemsToReload, markItemsForReload, reloadCard } from "@/utils/localSnapshot";
+import { cardsToRereadAfter, isCardCopyKind, type OutboxEvent, type OutboxOp } from "@/utils/outbox";
 
 // ── Sync-notice UI (WI-11) ───────────────────────────────────────────────────
 //
@@ -101,9 +100,20 @@ export const useSyncNotices = createSharedComposable(() => {
     }
   }
 
+  /** Read the items of these cards again once the queue is empty. */
+  function reread(checkListIds: string[]): void {
+    if (isLocalFirstEnabled()) checkListIds.forEach(markItemsForReload);
+  }
+
   function handleOutboxEvent(e: OutboxEvent): void {
     if (e.type === "idle") {
       if (e.countsDirty) scheduleCountsRefresh();
+      // Not earlier: the server does not have all local changes before.
+      if (hasItemsToReload()) void applyDelta(pinia);
+      return;
+    }
+    if (e.type === "op-done") {
+      reread(cardsToRereadAfter(e.op));
       return;
     }
     if (e.type !== "op-dropped") return;
@@ -128,15 +138,8 @@ export const useSyncNotices = createSharedComposable(() => {
       if (isLocalFirstEnabled()) applyDelta(pinia).catch(() => {});
       // A dropped "move checked items" never moved anything on the server, but
       // the items already left the source card locally, and no delta will bring
-      // them back (they did not change). Re-read the source card's items.
-      const moveSource = op.kind === "move_checked" ? op.request.pathParams?.checklist_id : undefined;
-      if (moveSource) {
-        const itemStore = useCheckListsItemStore();
-        const reread = itemStore.checklistWasFullLoadedOnce[moveSource]
-          ? itemStore.refreshAllCheckListItems(moveSource)
-          : itemStore.fetchMultipleChecklistsItemsPreview([moveSource], null, true);
-        reread.catch(() => {});
-      }
+      // them back (they did not change).
+      reread(cardsToRereadAfter(op));
       if (!firstInWindow(key)) return;
       if (op.kind === "delete" && status === 409) {
         // The pull above brings the card back.
@@ -170,6 +173,8 @@ export const useSyncNotices = createSharedComposable(() => {
       });
     } else if (op.entityType === "item") {
       const clId = op.request.pathParams?.checklist_id;
+      // The change is still shown here, and no delta takes it back.
+      if (clId) reread([clId]);
       if (!firstInWindow(`dropped:item:${op.entityId}`)) return;
       toast.add({
         title: "An offline change couldn’t be applied",

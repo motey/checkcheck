@@ -33,6 +33,7 @@ import {
   itemsDeleteCheckedOp,
   itemsSetCheckedOp,
   itemsSetPositionsOp,
+  itemsSortByNameOp,
 } from "@/utils/outboxOps";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -378,9 +379,18 @@ describe("coalesce", () => {
       const next = coalesce([create, move, op(3, section)], op(4, itemDeleteOp("cl1", "h")));
       expect(next.map((o) => o.seq)).toEqual([1, 2, 3, 4]);
     }
-    // A section op on another heading is no reason to keep it.
-    const other = op(3, itemsCheckAllOp("cl1", "h2", ["i1"]));
+    // A section op on another card is no reason to keep it, nor one from before the heading.
+    const other = op(3, itemsCheckAllOp("cl2", "h2", ["i1"]));
     expect(coalesce([create, move, other], op(4, itemDeleteOp("cl1", "h")))).toEqual([other]);
+    const before = op(0, itemsCheckAllOp("cl1", "h2", ["i1"]));
+    expect(coalesce([before, create, move], op(4, itemDeleteOp("cl1", "h")))).toEqual([before]);
+  });
+
+  // The bulk op works on what the server has by then: the new heading divides the list.
+  it("keeps a new item that is deleted after a bulk op of its card", () => {
+    const create = op(1, itemCreateOp("cl1", "h", { text: "H", kind: "heading" } as any));
+    const next = coalesce([create, op(2, itemsSortByNameOp("cl1"))], op(3, itemDeleteOp("cl1", "h")));
+    expect(next.map((o) => o.kind)).toEqual(["create", "bulk_sort_by_name", "delete"]);
   });
 
   it("keeps a queued indent when its item is deleted (it decides who the subitems belong to)", () => {

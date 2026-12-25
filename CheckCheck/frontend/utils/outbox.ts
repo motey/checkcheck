@@ -171,6 +171,8 @@ export function httpStatusOf(err: unknown): number | undefined {
 //      `op-dropped` events for a flow the user intended). A `delete` for an
 //      entity with no queued create supersedes any queued edits for it (they are
 //      moot) and is appended.
+//
+// Neither rule reaches across an op that needs the card as it was (`dependsOn`).
 
 function coalesceKey(op: Pick<OutboxOp, "entityType" | "entityId" | "kind">): string {
   return `${op.entityType}:${op.entityId}:${op.kind}`;
@@ -213,9 +215,39 @@ function isBulkItemsOp(op: Pick<OutboxOp, "kind">): boolean {
   return op.kind.startsWith("bulk_");
 }
 
-/** The heading whose section a bulk op acts on, if it is limited to one. */
-function sectionIdOf(op: OutboxOp): unknown {
-  return isBulkItemsOp(op) ? (op.request.body as Record<string, unknown> | undefined)?.section_id : undefined;
+/** The card an op belongs to. For a card copy that is the new card, not the source. */
+function cardIdOf(op: OutboxOp): string | undefined {
+  if (op.entityType === "checklist") return op.entityId;
+  if (op.entityType === "item") return op.request.pathParams?.checklist_id;
+  return checklistLabelParentId(op) ?? undefined;
+}
+
+/**
+ * Whether the result of `op` depends on what `change` edits or deletes: a copy of the card,
+ * or for an item also a bulk item op on its card. `op` has to find on the server what the
+ * user saw, so nothing queued before it may be altered because of a change made after it.
+ */
+function dependsOn(op: OutboxOp, change: OutboxOp): boolean {
+  const cardId = cardIdOf(change);
+  return (
+    cardId !== undefined &&
+    op.request.pathParams?.checklist_id === cardId &&
+    (isCardCopyKind(op.kind) || (change.entityType === "item" && isBulkItemsOp(op)))
+  );
+}
+
+/**
+ * The cards whose items have to be read again after the server ran `op`. The op decides
+ * there which items it touches. If somebody else changed the card meanwhile, that is not
+ * what the client did locally, and an item the server left alone never comes with a delta.
+ * Not for bulk ops that name their items.
+ */
+export function cardsToRereadAfter(op: OutboxOp): string[] {
+  const cardId = op.request.pathParams?.checklist_id;
+  if (op.kind === "duplicate") return [op.entityId];
+  if (op.kind === "move_checked") return cardId ? [op.entityId, cardId] : [op.entityId];
+  if (!isBulkItemsOp(op) || op.kind === "bulk_set_checked" || op.kind === "bulk_set_positions") return [];
+  return cardId ? [cardId] : [];
 }
 
 /**
@@ -249,9 +281,10 @@ export function coalesce(
     const hasUnlockedCreate = queue.some(
       (op) => op.entityId === incoming.entityId && cancelledByDelete(op) && !lockedSeqs.has(op.seq)
     );
-    // A section op needs its heading on the server, in the place it had back then. So
-    // everything about the heading stays queued, and the delete runs after it.
-    if (incoming.entityType === "item" && queue.some((op) => sectionIdOf(op) === incoming.entityId)) {
+    // Without its source a copy fails, and a section op needs its heading in the place it
+    // had back then. So the whole history stays queued, and the delete runs after it.
+    const first = queue.findIndex((op) => op.entityId === incoming.entityId);
+    if (first !== -1 && queue.slice(first + 1).some((op) => dependsOn(op, incoming))) {
       return [...queue, incoming];
     }
     if (hasUnlockedCreate) {
@@ -279,16 +312,18 @@ export function coalesce(
   // Rule 1 — collapse consecutive update-like edits to the same entity.
   if (COALESCABLE.has(incoming.kind)) {
     const key = coalesceKey(incoming);
-    // A bulk item op writes the same fields, so an edit made after it must not be
-    // folded into one queued before it: the bulk op would then replay last and win.
-    const cardId = incoming.entityType === "item" ? incoming.request.pathParams?.checklist_id : undefined;
+    // An edit must not be folded into one queued before a bulk op or a copy of the card:
+    // the bulk op would then replay last and win, and the copy would contain the edit.
     // Deleting an item outdents its subitems on the server, so the same goes for a
     // position after an item delete.
     const barrier = queue.findLastIndex(
       (op) =>
-        cardId !== undefined &&
-        op.request.pathParams?.checklist_id === cardId &&
-        (isBulkItemsOp(op) || (incoming.kind === "position" && op.entityType === "item" && op.kind === "delete"))
+        dependsOn(op, incoming) ||
+        (incoming.entityType === "item" &&
+          incoming.kind === "position" &&
+          op.entityType === "item" &&
+          op.kind === "delete" &&
+          cardIdOf(op) === cardIdOf(incoming))
     );
     const idx = queue.findIndex(
       (op, i) => i > barrier && coalesceKey(op) === key && !lockedSeqs.has(op.seq)
@@ -652,6 +687,8 @@ export interface OutboxStore {
 export type OutboxEvent =
   /** A terminal error (403/404/409/410/…) dropped an op — WI-11 surfaces this. */
   | { type: "op-dropped"; op: OutboxOp; status: number | undefined }
+  /** The server ran an op. */
+  | { type: "op-done"; op: OutboxOp }
   /**
    * The queue drained to empty. `countsDirty` is true when at least one op that
    * affects the sidebar count badges (a card create/delete/archive or a label
@@ -938,6 +975,7 @@ export class OutboxEngine {
       this.inflightSeq = null;
       await this.deps.store.remove(op.opId);
       this.deps.onChange?.(this.ops.length);
+      this.deps.emit?.({ type: "op-done", op });
     }
     if (this.ops.length === 0) {
       const countsDirty = this.countsDirty;

@@ -107,6 +107,18 @@ changes.
 
 ### Fixed
 
+- **A device could overwrite a newer text with an older one.** Every device with the
+  card on screen sent a received item text, title or note back to the server half a
+  second later, without anybody typing. If the text had changed again by then, above
+  all when the device had been offline in between, the newer version was lost.
+- Offline, a copy of a new card, or a card made with "Move checked items to new
+  card", was lost if you deleted the original before the app was back online. An item
+  you deleted from the original after copying it could be missing in the copy.
+- If somebody else changed a card while you used "Delete checked", "Remove
+  duplicates", "Sort by name" or another action for the whole list offline, your
+  device could keep showing a different list than everybody else.
+- A change the server refused, for example because you may only view the card by now,
+  stayed visible on your device although it was never saved.
 - Offline, ticking an item, then using "Check all" or "Uncheck all", then ticking
   the same item again could lose the last change once the app was back online.
 - An item could not be dragged on the first try while a text field or a menu

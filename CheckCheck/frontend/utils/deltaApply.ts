@@ -349,6 +349,25 @@ function preserveItemFields(
   return merged;
 }
 
+/**
+ * The items of a card after reading all of them again: what the server has, except for
+ * fields the user is editing. Only for a card without queued writes.
+ */
+export function mergeAllItems(
+  existing: CheckListItemType[],
+  incoming: CheckListItemType[],
+  guard: EditGuard
+): CheckListItemType[] {
+  const byId = new Map(existing.map((item) => [item.id, item]));
+  const summary = { conflicts: [] as DeltaConflict[] } as DeltaSummary;
+  return incoming
+    .map((item) => {
+      const local = byId.get(item.id);
+      return local ? preserveItemFields(item, local, guard, summary) : item;
+    })
+    .sort(compareItems);
+}
+
 /** Shift the counts by what an item adds after the change minus before it (undefined =
  *  not in the list). Headings never count. */
 function adjustItemCounts(

@@ -16,7 +16,7 @@ import {
   readSnapshotOwner,
   writeSnapshotOwner,
 } from "@/utils/snapshotDb";
-import { mergeDelta, type DeltaTarget, type ItemCountMaps } from "@/utils/deltaApply";
+import { mergeAllItems, mergeDelta, type DeltaTarget, type ItemCountMaps } from "@/utils/deltaApply";
 import { clearOwnWrites, combineGuards, defaultEditGuard } from "@/utils/editGuard";
 import { emitSyncNotice } from "@/utils/syncNotices";
 import { beginSync, endSync } from "@/utils/syncStatus";
@@ -525,6 +525,59 @@ async function pullAndApply(pinia: Pinia, opts?: { sinceSeq?: number }): Promise
 /** Cards whose local state is known to be wrong although the server has no change to
  *  report. Read again after the next pull that gets through. */
 const cardsToReload = new Set<string>();
+/** The same for the items of a card. */
+const itemsToReload = new Set<string>();
+
+/** Read the items of a card again after the next pull at which no write of the card is
+ *  queued. */
+export function markItemsForReload(checkListId: string): void {
+  itemsToReload.add(checkListId);
+}
+
+export function hasItemsToReload(): boolean {
+  return itemsToReload.size > 0;
+}
+
+/** @returns false when the items of a card could not be read; tried again with the next pull. */
+async function reloadMarkedItems(pinia: Pinia): Promise<boolean> {
+  const store = useCheckListsItemStore(pinia);
+  // The server does not have a queued write yet, its answer would undo it here. The mark
+  // stays, and the pull after the queue is empty takes care of it.
+  const hasQueuedWrites = (id: string) => useOutbox().pendingCardIds.value.has(id);
+  for (const id of [...itemsToReload]) {
+    if (hasQueuedWrites(id)) continue;
+    // Not on this device (any more). What is loaded later is fresh.
+    if (id in store.checkListsItems) {
+      try {
+        if (store.checklistWasFullLoadedOnce[id]) {
+          const { $checkapi } = useNuxtApp();
+          const page: CheckListItemsPageType = await $checkapi("/api/checklist/{checklist_id}/item", {
+            method: "get",
+            path: { checklist_id: id },
+            query: { limit: 999999 },
+            skipErrorToast: true,
+          });
+          if (hasQueuedWrites(id)) continue;
+          if (id in store.checkListsItems) {
+            const items = mergeAllItems(store.checkListsItems[id]!, page.items, defaultEditGuard);
+            store.checkListsItems[id] = items;
+            const { total, checked, unchecked } = countItems(items);
+            store.total_backend_count_per_checklist[id] = total;
+            store.total_backend_count_checked_per_checklist[id] = checked;
+            store.total_backend_count_unchecked_per_checklist[id] = unchecked;
+          }
+        } else {
+          await store.fetchMultipleChecklistsItemsPreview([id], null, true);
+        }
+      } catch (err) {
+        // A card that is gone by now leaves with the delta.
+        if (![403, 404, 410].includes(httpStatusOf(err) ?? 0)) return false;
+      }
+    }
+    itemsToReload.delete(id);
+  }
+  return true;
+}
 
 /** @returns false when a card could not be read; it is tried again with the next pull. */
 async function reloadMarkedCards(pinia: Pinia): Promise<boolean> {
@@ -590,7 +643,7 @@ export function applyDelta(pinia: Pinia, opts?: { sinceSeq?: number }): Promise<
       beginSync();
       let ok = false;
       try {
-        ok = (await pullAndApply(pinia, opts)) && (await reloadMarkedCards(pinia));
+        ok = (await pullAndApply(pinia, opts)) && (await reloadMarkedCards(pinia)) && (await reloadMarkedItems(pinia));
       } finally {
         endSync(ok);
       }

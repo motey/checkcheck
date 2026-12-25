@@ -300,6 +300,25 @@ read the card again (`GET /api/checklist/{id}`), after a pull and in the same qu
 must keep the fields that still have a queued write (§4). If the read fails, it is
 repeated with the next pull that gets through.
 
+### Items after a refused write or a bulk operation
+
+The same gap exists for items. No delta corrects the client when
+
+- the server refused a queued item write: the optimistic change stays on screen;
+- an operation that picks its items on the server touched other items than the client
+  did, because somebody else changed the card meanwhile. These are the
+  `/items/...` endpoints without a list of items in the request (`check-all`,
+  `uncheck-all`, `delete-checked`, `delete-section`, `sort-by-name`,
+  `remove-duplicates`, `set-kind`, `move-checked`) and `duplicate`.
+
+The client then reads the items again (`GET /api/checklist/{id}/item`), for a copy those
+of the new card and for `move-checked` those of both cards. It does so after a pull and
+only while no write of that card is queued, otherwise the answer would undo that write.
+
+These operations also depend on what was queued before them. A client that merges or
+cancels queued writes must not do so across one of them. For example, a new card that is
+duplicated and then deleted offline still has to be created, or the copy has no source.
+
 ### Idempotent writes (safe replay)
 
 - **Create** accepts an optional client-supplied UUID `id`. Replaying the same
