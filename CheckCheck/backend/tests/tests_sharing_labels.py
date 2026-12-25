@@ -3,6 +3,7 @@
 Runs in the default suite and in the invite-flow pass (see tests_sharing_invites.py).
 """
 
+import asyncio
 import os
 import random
 import threading
@@ -432,6 +433,123 @@ def test_permissions_of_the_share_api(users):
     ben.req(req_path, status=404)
 
 
+@requires_invite_off
+def test_transfer_does_not_share_a_private_chip(users):
+    """The new owner's own chip of a shared label must not put the card into it."""
+    anna, ben, cleo = users
+    label = anna.label()
+    card = ben.card()
+    ben.share_card(card, anna, "edit")
+    anna.attach(card, label)
+    anna.share(label, cleo, "view")
+    assert cleo.level(card) is None
+    ben.transfer(card, anna)
+    assert anna.board()[card] == ("owner", frozenset())
+    assert cleo.level(card) is None
+
+
+@requires_invite_on
+def test_transfer_does_not_share_a_private_chip_with_invitees(users):
+    anna, ben, cleo = users
+    label, own = anna.label(), anna.label()
+    card = ben.card()
+    ben.share_card(card, anna, "edit")
+    anna.req(f"api/checklist/{card}/invites/accept", "post", 200)
+    anna.attach(card, label)
+    anna.attach(card, own)
+    anna.share(label, cleo, "view")
+    ben.transfer(card, anna)
+    cleo.req(f"api/label/{label}/invites/accept", "post", 200)
+    assert cleo.level(card) is None
+    # A label nobody else is invited to stays.
+    assert anna.board()[card] == ("owner", frozenset({own}))
+
+
+@requires_invite_off
+def test_copy_while_the_share_ends(users, monkeypatch):
+    """The share ends after the copy has started: the copy must not get the label."""
+    from checkcheckserver.api import checklist_copy
+    from checkcheckserver.db.checklist import CheckListCRUD
+    from checkcheckserver.db.checklist_item import CheckListItemCRUD
+    from checkcheckserver.db.checklist_label import ChecklistLabelCRUD
+    from checkcheckserver.db.checklist_position import CheckListPositionCRUD
+    from checkcheckserver.model.checklist import CheckListCopyRequest
+    from tests_sharing_sources import _run
+
+    anna, ben, cleo = users
+    label = anna.label()
+    source = anna.card(labels=[label])
+    anna.share(label, ben, "edit")
+    anna.share(label, cleo, "view")
+
+    is_pinned = checklist_copy._source_is_pinned
+
+    async def end_share_first(*args):
+        # The last read before the copy takes the lock.
+        await asyncio.to_thread(anna.end_share, label, ben)
+        return await is_pinned(*args)
+
+    monkeypatch.setattr(checklist_copy, "_source_is_pinned", end_share_first)
+
+    async def body(session):
+        cards = CheckListCRUD(session)
+        copy = await checklist_copy.copy_checklist(
+            source=await cards.get(id_=uuid.UUID(source)),
+            request=CheckListCopyRequest(),
+            user_id=uuid.UUID(ben.id),
+            name_suffix="(copy)",
+            source_items=[],
+            keep_checked_state=False,
+            checklist_crud=cards,
+            checklist_position_crud=CheckListPositionCRUD(session),
+            checklist_label_crud=ChecklistLabelCRUD(session),
+            checklist_item_crud=CheckListItemCRUD(session),
+        )
+        return str(copy.id)
+
+    copy = _run(body)
+    assert ben.level(copy) == "owner"
+    assert anna.level(copy) is None and cleo.level(copy) is None
+
+
+@requires_invite_off
+def test_label_access_while_the_direct_share_ends(users):
+    """The label gives access right after the direct share is gone: the card must be on
+    the board, not only accessible."""
+    from checkcheckserver.api.share_ops import remove_user_access
+    from checkcheckserver.db.checklist_collaborator import CheckListCollaboratorCRUD
+    from checkcheckserver.db.checklist_position import CheckListPositionCRUD
+    from checkcheckserver.db.sync_notification import SyncNotifiationCRUD
+    from tests_sharing_sources import _run
+
+    anna, ben, _ = users
+    label = anna.label()
+    card = anna.card(labels=[label])
+    anna.share_card(card, ben, "view")
+
+    async def body(session):
+        crud = CheckListCollaboratorCRUD(session)
+        remove_source = crud.remove_source
+
+        async def then_share_label(**kwargs):
+            remaining = await remove_source(**kwargs)
+            await asyncio.to_thread(anna.share, label, ben, "check")
+            return remaining
+
+        crud.remove_source = then_share_label
+        await remove_user_access(
+            checklist_id=uuid.UUID(card),
+            user_id=uuid.UUID(ben.id),
+            owner_id=uuid.UUID(anna.id),
+            checklist_collaborator_crud=crud,
+            checklist_position_crud=CheckListPositionCRUD(session),
+            sync_crud=SyncNotifiationCRUD(session),
+        )
+
+    _run(body)
+    assert ben.level(card) == "check"
+
+
 # ── groups ────────────────────────────────────────────────────────────────────
 
 
@@ -497,6 +615,65 @@ def test_ending_a_group_share_reaches_former_members(users):
     assert ben.level(card) == "view"
     anna.req(f"api/label/{label}/shares/group/{group}", "delete", 204)
     assert ben.level(card) is None
+
+
+@requires_invite_off
+def test_who_left_stays_out_of_group_shares(users):
+    """Leaving counts until the owner shares the label again."""
+    anna, ben, cleo = users
+    group, other = f"team-{anna.id}", f"other-{anna.id}"
+    _set_groups(ben, [group, other])
+    label = anna.label()
+    card = anna.card(labels=[label])
+    anna.share_group(label, group, "view")
+    ben.end_share(label, ben)
+    ben.end_share(label, ben, 404)
+
+    _login_reconcile(ben)
+    assert ben.level(card) is None
+    anna.share_group(label, group, "edit")  # a new level is no invitation
+    assert ben.level(card) is None
+    anna.end_share(label, ben)  # nothing to end
+    _login_reconcile(ben)
+    assert ben.level(card) is None
+    assert ben.id not in [s["user_id"] for s in anna.req(f"api/label/{label}/shares")]
+
+    anna.share_group(label, other, "check")
+    assert ben.level(card) == "edit"  # the highest level of both groups
+    ben.end_share(label, ben)
+    anna.share(label, ben, "check")
+    assert ben.level(card) == "check"
+
+
+@requires_invite_off
+def test_failed_reconcile_does_not_block_the_login(users, monkeypatch):
+    from checkcheckserver.api import label_share_ops
+    from checkcheckserver.api.routes.routes_auth import _run_login_step
+    from checkcheckserver.db.user import UserCRUD
+    from tests_sharing_sources import _run
+
+    anna, ben, _ = users
+    group = f"team-{anna.id}"
+    label = anna.label()
+    card = anna.card(labels=[label])
+    anna.share_group(label, group, "view")
+    _set_groups(ben, [group])
+
+    async def fail(*args, **kwargs):
+        raise RuntimeError("database hiccup")
+
+    async def body(session):
+        crud = UserCRUD(session)
+        user = await crud.get(uuid.UUID(ben.id))
+        reconcile = label_share_ops.reconcile_user_label_groups
+        with monkeypatch.context() as patch:
+            patch.setattr(label_share_ops, "stage_group_access", fail)
+            await _run_login_step(crud, user, reconcile(session, user))
+        assert str(user.id) == ben.id  # still readable, the login goes on with it
+        await _run_login_step(crud, user, reconcile(session, user))
+
+    _run(body)
+    assert ben.level(card) == "view"
 
 
 # ── invites ───────────────────────────────────────────────────────────────────

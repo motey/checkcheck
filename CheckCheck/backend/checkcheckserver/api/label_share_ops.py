@@ -8,7 +8,7 @@ import uuid
 from typing import Optional, Sequence
 
 from fastapi import HTTPException, status
-from sqlmodel import delete
+from sqlmodel import col, delete
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from checkcheckserver.api.group_share_reconcile import (
@@ -29,6 +29,7 @@ from checkcheckserver.model.checklist_collaborator import SharePermission
 from checkcheckserver.model.checklist_label import CheckListLabel
 from checkcheckserver.model.label import Label
 from checkcheckserver.model.label_share import (
+    OVER,
     LabelGroupShare,
     LabelShare,
     LabelShareStatus,
@@ -100,10 +101,15 @@ async def stage_grant(
     return share
 
 
-async def stage_end(session: AsyncSession, share: LabelShare) -> None:
-    """End a share (revoked, left, label deleted). The recipient's own cards leave the
+async def stage_end(
+    session: AsyncSession,
+    share: LabelShare,
+    status: LabelShareStatus = LabelShareStatus.ended,
+) -> None:
+    """End a share: ``left`` by the recipient, or ``ended`` for any other reason
+    (revoked, left the group, label deleted). The recipient's own cards leave the
     label."""
-    share.status = LabelShareStatus.ended
+    share.status = status
     share.via_group = None
     session.add(share)
     await session.exec(
@@ -119,14 +125,18 @@ async def stage_group_access(
     label: Label,
     user: User,
     group_shares: Sequence[LabelGroupShare],
+    invite_again: bool = False,
 ) -> str:
     """Make the group-derived share of one user match the group shares of the label.
-    An individual share wins and is left alone. Returns "granted", "ended" or
-    "unchanged"."""
+    An individual share wins and is left alone. Somebody who left the label stays out,
+    except with ``invite_again``: the owner has just shared it with a further group.
+    Returns "granted", "ended" or "unchanged"."""
     if user.id == label.owner_id:
         return "unchanged"
     share = await LabelShareCRUD(session).get_one(label.id, user.id)
-    if share is not None and share.status == LabelShareStatus.ended:
+    if share is not None and share.status == LabelShareStatus.left and not invite_again:
+        return "unchanged"
+    if share is not None and share.status in OVER:
         share = None
     if share is not None and share.via_group is None:
         return "unchanged"
@@ -161,6 +171,7 @@ async def set_label_group_share(
     counts = {"total": 0, "added": 0, "skipped": 0}
     async with label_access_change(session, label_id=label.id) as change:
         row = await session.get(LabelGroupShare, (label.id, group))
+        is_new = row is None
         if permission is None:
             if row is not None:
                 await session.delete(row)
@@ -182,7 +193,9 @@ async def set_label_group_share(
         for user in members.values():
             if user.id == label.owner_id:
                 continue
-            outcome = await stage_group_access(session, label, user, group_shares)
+            outcome = await stage_group_access(
+                session, label, user, group_shares, invite_again=is_new
+            )
             counts["total"] += 1
             counts["added" if outcome == "granted" else "skipped"] += 1
     await notify_new_recipients(session, label, change)
@@ -237,12 +250,23 @@ async def stage_transfer_labels(
 ) -> None:
     """The card changes its owner: it stays in those shared labels the new owner also
     has, and leaves the others. Labels that are not shared stay a private chip of the
-    old owner."""
+    old owner. The transfer never puts the card into a shared label it was not in: a
+    private chip of the new owner goes if others have the label or are invited to it."""
     crud = LabelShareCRUD(session)
     links = {
         link.label_id: link
         for link in await crud.list_links(checklist_id, old_owner_id)
     }
+    private = {
+        link.label_id for link in await crud.list_links(checklist_id, new_owner_id)
+    } - set(links)
+    await session.exec(
+        delete(CheckListLabel).where(
+            CheckListLabel.checklist_id == checklist_id,
+            CheckListLabel.user_id == new_owner_id,
+            col(CheckListLabel.label_id).in_(await crud.offered_label_ids(private)),
+        )
+    )
     for label_id in await crud.shared_label_ids(links):
         label = links[label_id].label
         share = await crud.get_one(label_id, new_owner_id)

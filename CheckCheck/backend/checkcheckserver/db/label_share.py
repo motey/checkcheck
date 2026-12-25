@@ -12,6 +12,7 @@ from checkcheckserver.model.checklist import CheckList
 from checkcheckserver.model.checklist_label import CheckListLabel
 from checkcheckserver.model.label import Label
 from checkcheckserver.model.label_share import (
+    OVER,
     LabelGroupShare,
     LabelShare,
     LabelShareStatus,
@@ -59,12 +60,12 @@ class LabelShareCRUD(DatabaseInteractionBase):
         )
 
     async def list_for_label(self, label_id: uuid.UUID) -> List[LabelShare]:
-        """All shares that are not ended."""
+        """All shares that are not over."""
         results = await self.session.exec(
             select(LabelShare)
             .where(
                 LabelShare.label_id == label_id,
-                LabelShare.status != LabelShareStatus.ended.value,
+                col(LabelShare.status).not_in([status.value for status in OVER]),
             )
             .order_by(col(LabelShare.created_at))
             .execution_options(populate_existing=True)
@@ -129,6 +130,27 @@ class LabelShareCRUD(DatabaseInteractionBase):
             .distinct()
         )
         return set(results.all())
+
+    async def offered_label_ids(
+        self, label_ids: Iterable[uuid.UUID]
+    ) -> Set[uuid.UUID]:
+        """Which of these labels somebody else has, is invited to, or gets with their next
+        login as a member of a group."""
+        ids = list(label_ids)
+        shares = await self.session.exec(
+            select(LabelShare.label_id).where(
+                col(LabelShare.label_id).in_(ids),
+                col(LabelShare.status).in_(
+                    [LabelShareStatus.pending.value, LabelShareStatus.accepted.value]
+                ),
+            )
+        )
+        groups = await self.session.exec(
+            select(LabelGroupShare.label_id).where(
+                col(LabelGroupShare.label_id).in_(ids)
+            )
+        )
+        return {*shares.all(), *groups.all()}
 
     async def next_sort_order(self, user_id: uuid.UUID) -> int:
         """Behind all labels in the user's own list."""

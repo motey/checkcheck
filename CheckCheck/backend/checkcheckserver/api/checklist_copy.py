@@ -194,7 +194,6 @@ async def copy_checklist(
     item. Headings among ``source_items`` are copied (expanded) and stay."""
     session = checklist_crud.session
     item_ids = await _resolve_item_ids(request, source_items, checklist_item_crud)
-    labels = await _labels_for_copy(source, user_id, checklist_label_crud)
     if request.position is not None and request.position.index is not None:
         board_index = request.position.index
     else:
@@ -223,6 +222,8 @@ async def copy_checklist(
     )
     # Commits everything, and shares the copy if it is in a shared label.
     async with label_access_change(session, checklist_ids=[card.id]):
+        # Inside the block, so a share cannot end between the check and the write.
+        labels = await _labels_for_copy(source, user_id, checklist_label_crud)
         session.add(card)
         session.add(position)
         # Flush the card first: the item and label rows reference it by foreign key

@@ -22,6 +22,7 @@ from checkcheckserver.model.checklist_collaborator import (
     ShareStatus,
 )
 from checkcheckserver.model.checklist import CheckList
+from checkcheckserver.model.checklist_position import CheckListPosition
 from checkcheckserver.db._base_crud import create_crud_base
 from checkcheckserver.api.paginator import QueryParamsInterface
 
@@ -122,7 +123,9 @@ class CheckListCollaboratorCRUD(
         self, checklist_id: uuid.UUID, user_id: uuid.UUID, **sources
     ) -> Optional[CheckListCollaborator]:
         """Change some source columns and recompute the access that counts. Creates
-        the row if needed, deletes it (and returns None) when no source is left."""
+        the row if needed, deletes it (and returns None) when no source is left. The
+        board position goes in the same transaction as the access: later, it could be
+        the one that a new grant has just found or created."""
         # Lock and re-read the row: the result depends on all sources, so two
         # requests changing one each must not work on stale values of the other.
         await lock_access_changes(self.session)
@@ -140,7 +143,15 @@ class CheckListCollaboratorCRUD(
         )
         for name, value in sources.items():
             setattr(row, name, value)
-        if not row.combine_sources():
+        has_source = row.combine_sources()
+        if not has_source or row.status != ShareStatus.accepted:
+            await self.session.exec(
+                delete(CheckListPosition).where(
+                    CheckListPosition.checklist_id == checklist_id,
+                    CheckListPosition.user_id == user_id,
+                )
+            )
+        if not has_source:
             if existing is not None:
                 await self.session.delete(existing)
             await self.session.commit()
@@ -183,8 +194,9 @@ class CheckListCollaboratorCRUD(
         user_id: uuid.UUID,
         source: AccessSource,
     ) -> Optional[CheckListCollaborator]:
-        """Take away the direct share or the label access. Returns the row if the
-        other source keeps it alive, None if it is gone."""
+        """Take away the direct share or the label access, and the board position if
+        that was the last access. Returns the row if the other source keeps it alive,
+        None if it is gone."""
         columns = (
             ("direct_permission", "direct_status", "via_group")
             if source == "direct"

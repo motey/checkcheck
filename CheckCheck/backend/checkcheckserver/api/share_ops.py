@@ -177,8 +177,8 @@ async def remove_user_access(
 
     If the other source still grants access, only the level may have changed: the
     updated collaborator row makes the feed send the card again. Otherwise the user
-    loses the card: drop their position (the collaborator row stays only as a
-    pending or declined invite), advance the global seq so offline clients actually
+    loses the card and their board position (the collaborator row stays only as a
+    pending or declined invite): advance the global seq so offline clients actually
     pull the removal, and pin a ``checklist_deleted`` poke to the removed user. In
     both cases the share set is told that it changed.
 
@@ -201,9 +201,6 @@ async def remove_user_access(
         checklist_id=checklist_id, user_id=user_id, source=source
     )
     if remaining is None or remaining.status != ShareStatus.accepted:
-        await checklist_position_crud.delete(
-            checklist_id=checklist_id, user_id=user_id
-        )
         await checklist_position_crud.touch(
             checklist_id=checklist_id, user_id=owner_id
         )

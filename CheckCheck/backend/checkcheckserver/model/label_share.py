@@ -20,9 +20,16 @@ class LabelShareStatus(str, enum.Enum):
     pending = "pending"  # invited, no access yet
     accepted = "accepted"  # live access
     declined = "declined"  # the recipient turned the invite down
-    # Revoked, left or label deleted. The row stays: its fresh `server_seq` is how an
-    # offline device of the recipient learns that the label is gone.
+    # Revoked, left the group or label deleted. The row stays: its fresh `server_seq` is
+    # how an offline device of the recipient learns that the label is gone.
     ended = "ended"
+    # Like `ended`, but the recipient left on their own. A group share does not bring the
+    # label back then, only a new invitation by the owner.
+    left = "left"
+
+
+# The states of a share that is over.
+OVER = (LabelShareStatus.ended, LabelShareStatus.left)
 
 
 class LabelShare(TimestampedModel, table=True):

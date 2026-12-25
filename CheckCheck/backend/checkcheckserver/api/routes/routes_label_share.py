@@ -35,7 +35,7 @@ from checkcheckserver.db.label_share import LabelShareCRUD
 from checkcheckserver.db.user import User, UserCRUD
 from checkcheckserver.model.checklist_collaborator import SharePermission
 from checkcheckserver.model.label import Label, LabelReadAPI
-from checkcheckserver.model.label_share import LabelShare, LabelShareStatus
+from checkcheckserver.model.label_share import OVER, LabelShare, LabelShareStatus
 
 fast_api_label_share_router: APIRouter = APIRouter(
     dependencies=[Depends(require_sharing_enabled)]
@@ -43,7 +43,7 @@ fast_api_label_share_router: APIRouter = APIRouter(
 
 
 class LabelShareRead(BaseModel):
-    """One recipient of a label. Ended shares are not listed."""
+    """One recipient of a label. Shares that are over are not listed."""
 
     user_id: uuid.UUID
     user_name: Optional[str] = None
@@ -130,7 +130,9 @@ async def list_label_group_shares(
     description=(
         "Share a label with an OIDC group, or change the level. A living share: "
         "current members get it now, later ones with their next login, and who leaves "
-        "the group loses it. An individual share wins over a group share. Owner only."
+        "the group loses it. An individual share wins over a group share. Who left the "
+        "label on their own only gets it back when the owner shares it with them or with "
+        "a further group. Owner only."
     ),
 )
 async def share_label_with_group(
@@ -223,8 +225,11 @@ async def delete_label_share(
         await get_own_label(label_crud, label_id, current_user.id)
     async with label_access_change(session, label_id=label_id):
         share = await LabelShareCRUD(session).get_one(label_id, user_id)
-        if share is not None and share.status != LabelShareStatus.ended:
-            await stage_end(session, share)
+        if share is not None and share.status not in OVER:
+            left = user_id == current_user.id
+            await stage_end(
+                session, share, LabelShareStatus.left if left else LabelShareStatus.ended
+            )
         elif user_id == current_user.id:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
 
