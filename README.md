@@ -17,9 +17,9 @@ in on. Everyone sees the same up-to-date list on their own device, online or
 offline.
 
 It ships as a single container: a web UI backed by a REST API. Make lists, check things off,
-organise with labels, and share individual cards with other people. Because it
-is local-first, the app keeps working while you are offline and syncs back up
-when the connection returns, and it installs as a PWA.
+organise with labels, and share single cards or whole labels with other people. Because it
+is local-first, the app keeps working while you are offline and syncs back up when the
+connection returns, and it installs as a PWA.
 
 **Status: stable (1.x).** The feature set I set out to build is in place, and I run it
 for my own lists. From here on, breaking changes and database migrations are
@@ -45,8 +45,10 @@ See more in the [screenshot gallery](docs/screenshots.md).
   item. All of them also work offline.
 - **Markdown notes**. Card notes support Markdown, and a card can hold just a
   note. Notes can be copied to the clipboard as formatted text or as Markdown.
-- **Labels.** Organise cards with labels.
-- **Sharing.** Share individual cards with other people and collaborate.
+- **Labels.** Organise cards with labels. A label can be shared, and all cards in it
+  with it.
+- **Sharing.** Share single cards or whole labels with people or groups. View, check
+  and edit rights decide what each of them can do.
 - **Real-time collaboration.** Shared cards update live across devices as
   people edit them.
 - **Public share links.** Publish a card to a link (optionally
@@ -149,9 +151,10 @@ CheckCheck has a deliberately narrow scope. Know these before deploying:
 - **No email verification for self-registration.** So it is off by default;
   enable it only on a trusted network or behind other anti-abuse controls, or
   use OIDC instead.
-- **Some features require connectivity by design.** Sharing, invitations,
-  notifications, and label create/rename/delete do not work offline and queue
-  nothing while disconnected.
+- **Some features require connectivity by design.** Sharing cards and labels,
+  invitations, notifications, and creating, renaming, reordering and deleting labels
+  do not work offline and queue nothing while disconnected. Putting a label on a card
+  or taking it off works offline.
 - **The offline snapshot is stored unencrypted on the device.** Treat shared or
   public machines accordingly.
 - **Bugs still happen.** There are backend, frontend and end-to-end test

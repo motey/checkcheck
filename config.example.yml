@@ -256,7 +256,7 @@ SHARING_PUBLIC_LINKS_ENABLED: true
 # Required:    False
 # Default:     false
 # Env-var:     'SHARING_REQUIRE_INVITE_ACCEPT'
-# Description: When true, sharing a card creates a pending invite that the recipient must accept before the card appears for them. When false, sharing adds the collaborator immediately.
+# Description: When true, sharing a card or a label creates a pending invite that the recipient must accept before it appears for them. When false, sharing gives access immediately.
 SHARING_REQUIRE_INVITE_ACCEPT: false
 
 # ## SHARING_PUBLIC_LINK_EMAIL_ENABLED - Allow mailing a public link ###

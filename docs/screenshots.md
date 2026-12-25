@@ -66,7 +66,8 @@ Share a single card without opening up the rest of your board. Invite specific
 people and give each one view, check, or edit rights. Share with a whole group,
 so anyone who joins later gets access on their next sign-in. Or create a public
 link, optionally with an expiry date and a passphrase, that anyone can open
-without an account. You can also hand ownership to another collaborator.
+without an account. You can also hand ownership to another collaborator. To share
+many cards at once, share a label instead: everybody in it sees all its cards.
 
 <a href="screenshots/DesktopCompactShowShareMenu.png"><img src="screenshots/DesktopCompactShowShareMenu.png" alt="The share dialog: invite people, share with a group, create a public link, transfer ownership"></a>
 

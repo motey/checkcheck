@@ -179,8 +179,8 @@ Sharing is on by default. A few switches let an operator narrow it:
 - `SHARING_PUBLIC_LINKS_ENABLED` controls anonymous public share links.
 - `SHARING_USER_SEARCH_ENABLED` controls whether users can search for each other
   by name when picking who to share with.
-- `SHARING_REQUIRE_INVITE_ACCEPT` makes a shared card wait for the recipient to
-  accept before it appears for them.
+- `SHARING_REQUIRE_INVITE_ACCEPT` makes a shared card or label wait for the
+  recipient to accept before it appears for them.
 - `SHARING_PUBLIC_LINK_EMAIL_ENABLED` allows sending an existing public link to
   an email address from inside the app. Off by default, and it needs email
   configured (see below).
@@ -281,14 +281,16 @@ working in the app does not get mail about what they are looking at. `hourly` an
 `daily` collect everything in one window into a single summary; a daily summary
 goes out at 08:00 in the user's own time zone, and a window in which nothing
 happened sends nothing. Messages that would otherwise arrive together are merged
-anyway: one person sharing thirty cards produces one mail, not thirty.
+anyway: one person sharing thirty cards produces one mail, not thirty. A shared
+label is a single notification, whatever the number of cards in it.
 `NOTIFY_EMAIL_MAX_PER_USER_PER_HOUR` is a last backstop on top of all that.
 
-Every message links to the card it is about. Following that link opens the card
-in the app and marks that one notification read, so the bell does not keep an
-item the recipient has already dealt with in their inbox. The marking happens in
-the app once the card is on screen, never on the link itself, so a mail scanner
-that fetches every URL in a message cannot clear anybody's notifications.
+Every message links to the card it is about, or to the board filtered by the
+label if it is about a shared label. Following that link opens it in the app and
+marks that one notification read, so the bell does not keep an item the
+recipient has already dealt with in their inbox. The marking happens in the app
+once the card is on screen, never on the link itself, so a mail scanner that
+fetches every URL in a message cannot clear anybody's notifications.
 
 Every message carries an unsubscribe link (and the `List-Unsubscribe` headers
 that let a mail client offer its own unsubscribe button). Following it switches
@@ -366,9 +368,9 @@ pointing a real instance at it.
 
 `NOTIFY_WEBHOOK_ENABLED` adds a third channel next to the bell and email: each
 user can save a URL of their own, and every notification type they switch on for
-it is POSTed there as a small JSON body (the type, the card, the actor, a link
-and a ready-made sentence). It is off by default, because it lets signed-in users
-make the server issue outbound HTTP requests.
+it is POSTed there as a small JSON body (the type, the card or label, the actor,
+a link and a ready-made sentence). It is off by default, because it lets
+signed-in users make the server issue outbound HTTP requests.
 
 That is also why the server refuses a URL that resolves into a private, loopback
 or link-local range: without it, an account here would be a probe into networks

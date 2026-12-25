@@ -546,7 +546,7 @@ Allow owners to create public URLs that let anyone with the link open a card wit
 
 *Require invite acceptance*
 
-When true, sharing a card creates a pending invite that the recipient must accept before the card appears for them. When false, sharing adds the collaborator immediately.
+When true, sharing a card or a label creates a pending invite that the recipient must accept before it appears for them. When false, sharing gives access immediately.
 
 | Property | Value |
 |---|---|

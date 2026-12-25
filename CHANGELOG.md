@@ -5,12 +5,47 @@ on [Keep a Changelog](https://keepachangelog.com/); dates are ISO-8601.
 
 ## [Unreleased]
 
-Cards can be divided into sections with headings, and items can have subitems.
-There is one database migration, which runs by itself at the first start, and no
-configuration changes.
+Labels can be shared, together with all the cards in them. Cards can be divided
+into sections with headings, and items can have subitems. There are two database
+migrations, which run by themselves at the first start, and no configuration
+changes.
 
 ### Added
 
+- **Share a label with people and groups.** Everybody the label is shared with sees
+  all cards in it, also the ones added later, so a "Family" label no longer means
+  sharing every card one by one. The share button is next to the label in the
+  label editor. (Migration `0022`.)
+  - Each person or group gets view, check or edit rights on the cards. With edit
+    they can also add their own cards to the label, and the owner of the label can
+    edit those. If a card is shared with somebody in several ways, the highest level
+    counts.
+  - A card is in a shared label when the owner of the card put the label on it. A
+    label you have on a card of somebody else stays private: only you see it, marked
+    as "only visible to you", and the card is not shared.
+  - Before you share a label, the dialog says how many cards become visible. The
+    label picker of a card says so before you add the card to a shared label.
+  - Recipients put a shared label where they like in their own list and can leave it
+    again. Their own cards then leave the label. Only the owner can rename, recolor
+    or delete it.
+  - Access through a label is shown in the share dialog of a card and can only be
+    changed on the label. Such a card cannot be left on its own, but it can be
+    archived.
+  - A copy of a card stays in the shared label if you may add cards to it. A card that
+    gets a new owner stays in those shared labels the new owner has too.
+  - If the server asks for invitations to be accepted, this applies to labels as
+    well. The link in the notification shows the invitation in place of the cards.
+  - Recipients get one notification per label, not one per card. The settings and
+    defaults for shared cards apply to labels too.
+  - Adding a card to a shared label works offline. Sharing, leaving and answering an
+    invitation need a connection.
+- **API for shared labels.** `GET /api/label/{id}/shares` and
+  `GET /api/label/{id}/shares/group`, `PUT` and `DELETE` on
+  `/api/label/{id}/shares/{user_id}` and `/api/label/{id}/shares/group/{group}`,
+  `GET /api/user/me/label-invites`, and `POST /api/label/{id}/invites/accept` and
+  `/decline`. Labels have the new fields `my_permission`, `is_shared` and
+  `owner_name`, cards have `private_label_ids`, and the shares of a card have
+  `via_label`.
 - **Headings.** A card's list can have headings, for example "Bathroom" and
   "Clothes" on a packing list. Everything below a heading, up to the next one, is
   its section. (Migration `0021`.)
@@ -54,6 +89,11 @@ configuration changes.
 
 ### Changed
 
+- `GET /api/label` also returns labels that others share with you, and a card's
+  `labels` also contain shared labels its owner attached. Changing a label of
+  somebody else, or attaching a shared label where that is not allowed, is answered
+  with `403`. Ending access to a single card that comes only from a label is answered
+  with `409`.
 - API clients that list a card's items also get its headings. They have
   `kind: "heading"`, are never checked and are not part of the item counts.
 - A new card created while the board is filtered by a label gets that label. It

@@ -2,7 +2,7 @@
 
 Branch: `feat/issue-50-share-labels`, stacked on `feat/issue-45-headings` (migration `0022`
 follows `0021`). Status: approved 2026-12-23. Packages 1 (own branch, PR #55,
-merged into this branch on 2026-12-24) to 6 are done, package 7 is next.
+merged into this branch on 2026-12-24) to 7 are done. Open: the pull request.
 
 ## Rules
 
@@ -245,6 +245,10 @@ Existing answers for `card_shared` and `card_invited` apply to them.
    * On a card the user only sees through a label, the server refuses "Leave list" (409). The
      dialog names the label and explains the refusal.
 7. **Docs and full test run:** CHANGELOG, README, `SYNC_PROTOCOL.md`, seed data.
+   **Done 2026-12-25.** Before it, in a commit of its own (decided by Tim): the cursor of a
+   delta pull is stored in one transaction with the cards it covers. A reload within 500 ms
+   used to lose a card that had just arrived, which made `card-copy.spec.ts` fail now and then.
+   The seed data has a label "Family" of `admin`, shared with `user1`, with a card of each.
 
 ## Tests
 

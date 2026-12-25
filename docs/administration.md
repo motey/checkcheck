@@ -59,8 +59,9 @@ with `AUTO_LOGIN: true` on a single provider to send users straight to it.
 
 ## Sharing
 
-Sharing lets a user add collaborators to an individual card or publish a public
-link. It is on by default; the switches to narrow or disable it are in
+Sharing lets a user add collaborators to an individual card, share a label
+together with all cards in it, or publish a public link. It is on by default;
+the switches to narrow or disable it are in
 [configuration.md](configuration.md#sharing-switches).
 
 A few behaviours worth knowing when you support users:
@@ -75,11 +76,22 @@ A few behaviours worth knowing when you support users:
   when a `check`-or-better visitor collapses it, the owner and every other
   collaborator see it collapsed too. A `view` link cannot: its visitor may still
   expand and collapse, but only within their own browser session.
-- **Labels are per-user, even on a shared card.** The labels you put on a shared
-  card are yours alone; collaborators do not see them. Pin and archive are also
-  per-user, not properties of the card.
-- **Some actions require connectivity by design.** Sharing, invitations,
-  notifications, and label create/rename/delete do not work offline. This is not
+- **Labels are personal until they are shared.** The labels a user puts on a card
+  are visible to that user only, also on a shared card. The exception is a shared
+  label that the owner of the card put on it: everybody in the label sees it, and the
+  card. Pin and archive are per-user in every case, not properties of the card.
+- **"Why can this person see my card?"** Often because of a shared label. The share
+  dialog of the card lists such access as coming from the label. It can only be
+  changed or ended on the label, not on the card.
+- **Leaving a shared label takes the user's own cards out of it.** The same happens
+  when the owner ends the share or deletes the label, and when a user leaves the
+  group the label is shared with. The cards themselves stay with their owners. A new
+  share does not put them back into the label.
+- **Groups work the same for labels and cards.** Current members get access at once,
+  later ones at their next sign-in, and whoever left the group loses it at theirs.
+- **Some actions require connectivity by design.** Sharing cards and labels,
+  invitations, notifications, and creating, renaming, reordering and deleting labels
+  do not work offline. This is not
   a bug; those surfaces queue nothing while disconnected.
 
 ## Notifications, email and webhooks
@@ -94,7 +106,8 @@ as email is opt-in per instance and takes a mail server: see
   are telling somebody where to click. You set the instance defaults with
   `NOTIFY_DEFAULT_MODES`, and you can take a type away from everybody with
   `NOTIFY_DISABLED_TYPES`, which the settings dialog then shows as locked by the
-  administrator.
+  administrator. Notifications about a shared label have no settings of their own,
+  they follow `card_shared` and `card_invited`.
 - **"No mail arrived" is usually one of three things**: `EMAIL_ENABLED` is off,
   `NOTIFY_EMAIL_REQUIRE_VERIFIED` is on (there is no verification flow yet, so it
   blocks everything), or the recipient hit `NOTIFY_EMAIL_MAX_PER_USER_PER_HOUR`.
