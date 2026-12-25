@@ -2971,6 +2971,7 @@
             "required": true,
             "schema": {
               "type": "string",
+              "minLength": 1,
               "title": "Group"
             }
           },
@@ -3037,6 +3038,7 @@
             "required": true,
             "schema": {
               "type": "string",
+              "minLength": 1,
               "title": "Group"
             }
           },
@@ -3631,6 +3633,7 @@
             "required": true,
             "schema": {
               "type": "string",
+              "minLength": 1,
               "title": "Group"
             }
           },
@@ -3697,6 +3700,7 @@
             "required": true,
             "schema": {
               "type": "string",
+              "minLength": 1,
               "title": "Group"
             }
           },

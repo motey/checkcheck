@@ -12,7 +12,7 @@ import decimal
 from typing import List, Optional, Annotated
 
 from email_validator import EmailNotValidError, validate_email
-from fastapi import APIRouter, Depends, Security, HTTPException, status
+from fastapi import APIRouter, Depends, Path, Security, HTTPException, status
 from pydantic import BaseModel, Field, field_validator
 from sqlmodel import delete
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -509,6 +509,11 @@ async def list_my_groups(
     return current_user.oidc_groups or []
 
 
+# A group name may contain slashes (Keycloak can send full paths like "/family"), so the
+# routes take it as ``{group:path}``. That would also match an empty name.
+GroupPath = Annotated[str, Path(min_length=1)]
+
+
 def require_group_in_scope(group: str, user: User) -> None:
     """Group scoping: a caller from an OIDC provider configured to restrict search
     to own groups may only target a group they themselves belong to (the same rule
@@ -547,7 +552,7 @@ async def list_group_shares(
 
 
 @fast_api_checklist_share_router.put(
-    "/checklist/{checklist_id}/shares/group/{group}",
+    "/checklist/{checklist_id}/shares/group/{group:path}",
     response_model=GroupShareResult,
     dependencies=[Depends(require_sharing_enabled)],
     description=(
@@ -559,7 +564,7 @@ async def list_group_shares(
     ),
 )
 async def share_with_group(
-    group: str,
+    group: GroupPath,
     body: GroupShareRequest,
     checklist_access: UserChecklistAccess = Security(
         require_checklist_permission(ChecklistAccessLevel.owner)
@@ -609,7 +614,7 @@ async def share_with_group(
 
 
 @fast_api_checklist_share_router.delete(
-    "/checklist/{checklist_id}/shares/group/{group}",
+    "/checklist/{checklist_id}/shares/group/{group:path}",
     status_code=status.HTTP_204_NO_CONTENT,
     dependencies=[Depends(require_sharing_enabled)],
     description=(
@@ -619,7 +624,7 @@ async def share_with_group(
     ),
 )
 async def revoke_group_share(
-    group: str,
+    group: GroupPath,
     checklist_access: UserChecklistAccess = Security(
         require_checklist_permission(ChecklistAccessLevel.owner)
     ),
@@ -636,7 +641,7 @@ async def revoke_group_share(
     sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
     notification_crud: NotificationCRUD = Depends(NotificationCRUD.get_crud),
 ):
-    require_group_in_scope(group, checklist_access.user)
+    # No group scope check: an owner who has left the group must still be able to end it.
     # Delete the source row first, then reconcile: the reconciler recomputes each
     # former member's level from the *remaining* group shares, so a member still in
     # another shared group keeps (or drops to) that group's level, while one who

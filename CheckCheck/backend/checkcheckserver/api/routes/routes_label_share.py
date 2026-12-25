@@ -22,6 +22,7 @@ from checkcheckserver.api.label_share_ops import (
 from checkcheckserver.api.label_share_reconcile import label_access_change
 from checkcheckserver.api.routes.routes_checklist_label import get_own_label
 from checkcheckserver.api.routes.routes_checklist_share import (
+    GroupPath,
     GroupShareRead,
     GroupShareRequest,
     GroupShareResult,
@@ -125,7 +126,7 @@ async def list_label_group_shares(
 
 
 @fast_api_label_share_router.put(
-    "/label/{label_id}/shares/group/{group}",
+    "/label/{label_id}/shares/group/{group:path}",
     response_model=GroupShareResult,
     description=(
         "Share a label with an OIDC group, or change the level. A living share: "
@@ -136,7 +137,7 @@ async def list_label_group_shares(
     ),
 )
 async def share_label_with_group(
-    group: str,
+    group: GroupPath,
     body: GroupShareRequest,
     label: Label = Depends(require_own_label),
     current_user: User = Security(get_current_user),
@@ -156,17 +157,17 @@ async def share_label_with_group(
 
 
 @fast_api_label_share_router.delete(
-    "/label/{label_id}/shares/group/{group}",
+    "/label/{label_id}/shares/group/{group:path}",
     status_code=status.HTTP_204_NO_CONTENT,
     description="Stop sharing a label with an OIDC group. Individual shares stay. Owner only.",
 )
 async def revoke_label_group_share(
-    group: str,
+    group: GroupPath,
     label: Label = Depends(require_own_label),
     current_user: User = Security(get_current_user),
     session: AsyncSession = Depends(get_async_session),
 ):
-    require_group_in_scope(group, current_user)
+    # No group scope check: an owner who has left the group must still be able to end it.
     await set_label_group_share(
         session, label, group, None, created_by=current_user.id
     )
