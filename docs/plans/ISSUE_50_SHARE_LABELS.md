@@ -261,6 +261,14 @@ Existing answers for `card_shared` and `card_invited` apply to them.
   offered on cards that a shared label holds.
 * Every tab has its own cursor and never stores a board older than the stored one.
 
+**Second review 2026-12-25** (all PRs since 1.1.2, before 1.2.0-beta.1):
+* Ending a group share no longer checks the group scope (labels and cards): an owner who
+  has left the group could not end it.
+* Group routes take `{group:path}`, so names with slashes work.
+* A sync event for many recipients is split into several NOTIFY messages (8000 byte limit).
+* Outbox: a position after an item delete is not folded into one queued before it. The
+  queued ops of a new heading stay when it is deleted after a section op.
+
 ## Tests
 
 * Backend: every trigger in the table above; combination of direct, group and label access

@@ -5,6 +5,8 @@ on [Keep a Changelog](https://keepachangelog.com/); dates are ISO-8601.
 
 ## [Unreleased]
 
+## [1.2.0-beta.1] - 2026-12-25
+
 Labels can be shared, together with all the cards in them. Cards can be divided
 into sections with headings, and items can have subitems. There are two database
 migrations, which run by themselves at the first start, and no configuration
@@ -27,8 +29,7 @@ changes.
     label picker of a card says so before you add the card to a shared label.
   - Recipients put a shared label where they like in their own list and can leave it
     again, until the owner shares it with them anew. Their own cards then leave the
-    label. Only the owner can rename, recolor
-    or delete it.
+    label. Only the owner can rename, recolor or delete it.
   - Access through a label is shown in the share dialog of a card and can only be
     changed on the label. Such a card cannot be left on its own, but it can be
     archived.
@@ -121,6 +122,13 @@ changes.
 - With the app open in several tabs or windows, a tab could miss changes that
   another one had already received, and could keep them from showing up after a
   reload as well.
+- The owner of a card could not end its share with a group after leaving that group
+  themselves, if the login provider limits sharing to the own groups. The group
+  kept its access.
+- A card could not be shared with a group whose name contains a slash, such as the
+  full group paths Keycloak can send.
+- On PostgreSQL, a change to a card with about 200 or more people on it was saved,
+  but the server answered with an error and the others got no live update.
 - The bell and the list of invites showed times that were off by the time zone. A
   new notification could say "1h ago".
 
