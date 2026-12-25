@@ -26,10 +26,8 @@ from checkcheckserver.db.checklist_collaborator import (
     AccessSource,
     CheckListCollaboratorCRUD,
 )
-from checkcheckserver.db.checklist_position import (
-    CheckListPositionCRUD,
-    CheckListPositionCreate,
-)
+from checkcheckserver.db.checklist_position import CheckListPositionCRUD
+from checkcheckserver.model.checklist_position import CheckListPosition
 from checkcheckserver.db.sync_notification import SyncNotifiationCRUD
 from checkcheckserver.model.sync_notifications import SyncNotification
 from checkcheckserver.db.notification import NotificationCRUD, emit_notification
@@ -37,6 +35,30 @@ from checkcheckserver.model.notification import NotificationType
 
 config = Config()
 log = get_logger()
+
+
+async def stage_position(
+    checklist_id: uuid.UUID,
+    user_id: uuid.UUID,
+    checklist_position_crud: CheckListPositionCRUD,
+) -> bool:
+    """``ensure_position`` without the commit, for a larger transaction. Returns
+    whether a position was added."""
+    existing = await checklist_position_crud.get(
+        checklist_id=checklist_id, user_id=user_id
+    )
+    if existing is not None:
+        return False
+    last = await checklist_position_crud.get_last(user_id=user_id)
+    new_index = (
+        float(decimal.Decimal(str(last.index)) + decimal.Decimal("0.4"))
+        if last is not None
+        else 0
+    )
+    checklist_position_crud.session.add(
+        CheckListPosition(checklist_id=checklist_id, user_id=user_id, index=new_index)
+    )
+    return True
 
 
 async def ensure_position(
@@ -47,22 +69,8 @@ async def ensure_position(
     """Make sure the user has a CheckListPosition for this checklist, so the card
     shows up in their grid (the checklist-list query joins on the per-user
     position). Places it at the top of their grid, mirroring create_checklist."""
-    existing = await checklist_position_crud.get(
-        checklist_id=checklist_id, user_id=user_id
-    )
-    if existing is not None:
-        return
-    last = await checklist_position_crud.get_last(user_id=user_id)
-    new_index = (
-        float(decimal.Decimal(str(last.index)) + decimal.Decimal("0.4"))
-        if last is not None
-        else 0
-    )
-    await checklist_position_crud.create(
-        CheckListPositionCreate(
-            checklist_id=checklist_id, user_id=user_id, index=new_index
-        )
-    )
+    if await stage_position(checklist_id, user_id, checklist_position_crud):
+        await checklist_position_crud.session.commit()
 
 
 async def grant_share_to_user(

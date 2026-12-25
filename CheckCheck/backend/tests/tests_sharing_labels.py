@@ -806,6 +806,31 @@ def test_revoking_while_cards_are_added(users):
         assert ben.board() == {}
 
 
+def test_transfer_sent_twice_at_once(users):
+    if not os.environ["SQL_DATABASE_URL"].startswith("postgres"):
+        pytest.skip("SQLite has no lock for this and is for development only")
+    anna, ben, cleo = users
+    for new_owners in [(ben, ben), (ben, cleo)] * 4:
+        card = anna.card()
+        start = threading.Barrier(2)
+
+        def transfer(user):
+            start.wait()
+            return anna.req(
+                f"api/checklist/{card}/transfer-ownership",
+                "post",
+                b={"new_owner_id": user.id},
+                tolerated_error_codes=[403],
+            )
+
+        with ThreadPoolExecutor(2) as pool:
+            results = list(pool.map(transfer, new_owners))
+        assert len([r for r in results if "new_owner_id" in r]) == 1
+        # Whoever lost has nothing left of the attempt.
+        assert sorted(filter(None, (u.level(card) for u in (ben, cleo)))) == ["owner"]
+        assert anna.level(card) == "edit"
+
+
 # ── everything in random order ────────────────────────────────────────────────
 
 LEVELS = ["view", "check", "edit"]

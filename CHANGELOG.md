@@ -123,6 +123,10 @@ changes.
   the same item again could lose the last change once the app was back online.
 - An item could not be dragged on the first try while a text field or a menu
   button in the same card still had the focus.
+- Two people using "Move checked items to new card" on the same card at the same
+  moment each got all the items. Now they are moved only once.
+- Handing a card to a new owner twice at the same moment, for example with a double
+  click, could answer with a server error. The transfer itself had worked.
 - Reading a card at the very moment somebody added an item through a public link
   could fail with a server error.
 - Right after "Check all" or "Uncheck all", for the whole card or a section, the

@@ -72,6 +72,7 @@ from checkcheckserver.model.checklist_group_share import CheckListGroupShare
 from checkcheckserver.db.checklist_group_share import CheckListGroupShareCRUD
 from checkcheckserver.api.share_ops import (
     ensure_position,
+    stage_position,
     grant_share_to_user,
     remove_user_access,
     require_direct_share,
@@ -419,11 +420,18 @@ async def transfer_ownership(
             detail=f"No user with id '{new_owner_id}'.",
         )
 
-    # Promote the new owner: they must have a position to see the card, and they
-    # must no longer be listed as a collaborator (owner is not a collaborator).
-    await ensure_position(checklist_id, new_owner_id, checklist_position_crud)
     session = checklist_crud.session
     async with label_access_change(session, checklist_ids=[checklist_id]):
+        # A transfer at the same moment may have got the lock first.
+        await session.refresh(checklist_access.checklist, ["owner_id"])
+        if checklist_access.checklist.owner_id != old_owner_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="The list has a new owner already.",
+            )
+        # Promote the new owner: they must have a position to see the card, and they
+        # must no longer be listed as a collaborator (owner is not a collaborator).
+        await stage_position(checklist_id, new_owner_id, checklist_position_crud)
         await session.exec(
             delete(CheckListCollaborator).where(
                 CheckListCollaborator.checklist_id == checklist_id,

@@ -13,8 +13,13 @@ tokens and are passed as ``access_token=``.
 """
 
 import datetime
+import os
+import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, List, Optional
+
+import pytest
 
 from utils import req, authorize_for_access_token, create_test_user
 
@@ -519,3 +524,23 @@ def test_copy_of_a_deleted_card_is_gone():
         "post",
         expected_http_code=410,
     )
+
+
+def test_two_moves_at_once_do_not_double_the_items():
+    if not os.environ["SQL_DATABASE_URL"].startswith("postgres"):
+        pytest.skip("SQLite has no lock for this and is for development only")
+    for _ in range(5):
+        source = req("api/checklist", "post", b={"name": "twice"})["id"]
+        for text in ("a", "b", "c"):
+            _new_item(source, text, checked=True)
+        start = threading.Barrier(2)
+
+        def move(_):
+            start.wait()
+            return req(f"api/checklist/{source}/items/move-checked", "post", b={})["id"]
+
+        with ThreadPoolExecutor(2) as pool:
+            cards = list(pool.map(move, range(2)))
+        items = [req(f"api/checklist/{card}/item")["items"] for card in cards]
+        assert sorted(len(i) for i in items) == [0, 3]
+        assert req(f"api/checklist/{source}/item")["items"] == []

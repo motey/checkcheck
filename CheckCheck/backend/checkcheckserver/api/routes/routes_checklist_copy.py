@@ -22,6 +22,7 @@ from checkcheckserver.api.checklist_copy import (
     load_copy_response,
 )
 from checkcheckserver.db.checklist import CheckListCRUD
+from checkcheckserver.db.checklist_collaborator import lock_access_changes
 from checkcheckserver.db.checklist_position import CheckListPositionCRUD
 from checkcheckserver.db.checklist_label import ChecklistLabelCRUD
 from checkcheckserver.db.checklist_item import CheckListItemCRUD
@@ -129,6 +130,9 @@ async def move_checked_items(
     current_user: User = Depends(get_current_user),
 ) -> CheckListApiWithSubObj:
     copy_request = copy_request or CheckListCopyRequest()
+    # Before the items are read and until the commit: two moves at once would both find
+    # the same items and create them twice. The copy takes this lock anyway.
+    await lock_access_changes(checklist_crud.session)
     replayed = await find_replayed_copy(copy_request, current_user.id, checklist_crud)
     if replayed is not None:
         return await load_copy_response(

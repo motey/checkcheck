@@ -277,12 +277,12 @@ Existing answers for `card_shared` and `card_invited` apply to them.
    change made after it (`dependsOn`).
 4. After a refused item change the items of the card are read again.
 5. A public link no longer returns labels somebody else shares with the owner of the card.
+6. Ownership transfer and "Move checked items" read what they work on under the access
+   lock. Sent twice at once, the transfer answered 500 and the move doubled the items.
 
 Known and left open (Tim's decision):
 * Sharing a label with a large group blocks other writes for the whole transaction: 30
   cards and 300 people took 31 s, another write waited up to 25 s.
-* The same ownership transfer sent twice at once answers 500 the second time, and two
-  parallel "Move checked items" create the items twice. Both are in 1.1.2 too.
 * A copy keeps the copier's own label if its invites are still open. Accepting one then
   shares the copy.
 
