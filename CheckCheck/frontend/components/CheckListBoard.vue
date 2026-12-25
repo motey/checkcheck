@@ -14,8 +14,10 @@
     <!-- Empty states — gated behind the initial load so they don't flash on the
          brief blank first paint before data arrives. -->
     <template v-else>
+      <UnknownLabel v-if="isEmpty && labelIsUnknown" :label-id="labelFilter!" />
+
       <div
-        v-if="isEmpty && (searchQuery || labelFilter)"
+        v-else-if="isEmpty && (searchQuery || labelFilter)"
         data-testid="board-empty-search"
         class="flex flex-col items-center justify-center text-center gap-3 py-20 px-6"
       >
@@ -210,6 +212,13 @@ const labelFilter = computed(() => (route.query.label as string) || null);
 const sharedFilter = computed(() => (route.query.shared as string) || null);
 const archivedFilter = computed(() => route.query.archived === "true");
 
+// The filter names a label the user does not have: an invite that is not accepted yet, an
+// ended share or a deleted label. Only known once the labels were read.
+const labelsLoaded = ref(false);
+const labelIsUnknown = computed(
+  () => labelsLoaded.value && !!labelFilter.value && !checkListsLabelStore.getLabel(labelFilter.value)
+);
+
 const isEmpty = computed(() => dragPinned.value.length === 0 && dragNormal.value.length === 0);
 
 onMounted(async () => {
@@ -224,6 +233,7 @@ onMounted(async () => {
   }
   await checkListsColorSchemeStore.fetchColors();
   await checkListsLabelStore.fetchLabels();
+  labelsLoaded.value = true;
 });
 
 let checklistDragInProgress = false;

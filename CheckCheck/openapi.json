@@ -2576,7 +2576,7 @@
           "Checklist"
         ],
         "summary": "Move Checked Items",
-        "description": "Move every currently checked item of a checklist into a new checklist owned by the caller. The new card's name gets a '(done)' suffix and it gets the note, color, view settings and the caller's own labels of the source; the items keep their order and checked state and are removed (tombstoned) from the source. A subitem that is separated from its item by the move becomes a normal item. Shares, public links and reminders are not copied. Requires 'edit' on the source (the same as deleting checked items). Idempotent when the body carries a client `id` for the new card: a replay returns the existing card and moves nothing again.",
+        "description": "Move every currently checked item of a checklist into a new checklist owned by the caller. The new card's name gets a '(done)' suffix and it gets the note, color, view settings and the caller's own labels of the source; the items keep their order and checked state and are removed (tombstoned) from the source. A subitem that is separated from its item by the move becomes a normal item. The headings of the affected sections are copied and stay in the source. Shares, public links and reminders are not copied. Requires 'edit' on the source (the same as deleting checked items). Idempotent when the body carries a client `id` for the new card: a replay returns the existing card and moves nothing again.",
         "operationId": "move_checked_items_api_checklist__checklist_id__items_move_checked_post",
         "security": [
           {
@@ -2971,6 +2971,7 @@
             "required": true,
             "schema": {
               "type": "string",
+              "minLength": 1,
               "title": "Group"
             }
           },
@@ -3037,6 +3038,7 @@
             "required": true,
             "schema": {
               "type": "string",
+              "minLength": 1,
               "title": "Group"
             }
           },
@@ -3491,6 +3493,472 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/label/{label_id}/shares": {
+      "get": {
+        "tags": [
+          "Label Sharing"
+        ],
+        "summary": "List Label Shares",
+        "description": "List who a label is shared with. Owner only.",
+        "operationId": "list_label_shares_api_label__label_id__shares_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "label_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Label Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LabelShareRead"
+                  },
+                  "title": "Response List Label Shares Api Label  Label Id  Shares Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/label/{label_id}/shares/group": {
+      "get": {
+        "tags": [
+          "Label Sharing"
+        ],
+        "summary": "List Label Group Shares",
+        "description": "List the OIDC groups a label is shared with. Owner only.",
+        "operationId": "list_label_group_shares_api_label__label_id__shares_group_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "label_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Label Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GroupShareRead"
+                  },
+                  "title": "Response List Label Group Shares Api Label  Label Id  Shares Group Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/label/{label_id}/shares/group/{group}": {
+      "put": {
+        "tags": [
+          "Label Sharing"
+        ],
+        "summary": "Share Label With Group",
+        "description": "Share a label with an OIDC group, or change the level. A living share: current members get it now, later ones with their next login, and who leaves the group loses it. An individual share wins over a group share. Who left the label on their own only gets it back when the owner shares it with them or with a further group. Owner only.",
+        "operationId": "share_label_with_group_api_label__label_id__shares_group__group__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "group",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Group"
+            }
+          },
+          {
+            "name": "label_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Label Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GroupShareRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupShareResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Label Sharing"
+        ],
+        "summary": "Revoke Label Group Share",
+        "description": "Stop sharing a label with an OIDC group. Individual shares stay. Owner only.",
+        "operationId": "revoke_label_group_share_api_label__label_id__shares_group__group__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "group",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "title": "Group"
+            }
+          },
+          {
+            "name": "label_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Label Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/label/{label_id}/shares/{user_id}": {
+      "put": {
+        "tags": [
+          "Label Sharing"
+        ],
+        "summary": "Upsert Label Share",
+        "description": "Share a label with a user, or change the level. The user gets access to every card in the label, now and later. A card is in the label when its owner attached the label. With 'edit' the user may also add own cards. Owner only.",
+        "operationId": "upsert_label_share_api_label__label_id__shares__user_id__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "label_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Label Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShareUpsertRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelShareRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Label Sharing"
+        ],
+        "summary": "Delete Label Share",
+        "description": "End a label share. The owner may end any, a recipient their own (leave). The recipient loses the access the label gave, and their own cards leave the label.",
+        "operationId": "delete_label_share_api_label__label_id__shares__user_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "label_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Label Id"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/user/me/label-invites": {
+      "get": {
+        "tags": [
+          "Label Sharing"
+        ],
+        "summary": "List My Label Invites",
+        "description": "List the current user's pending label invites.",
+        "operationId": "list_my_label_invites_api_user_me_label_invites_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LabelInviteRead"
+                  },
+                  "type": "array",
+                  "title": "Response List My Label Invites Api User Me Label Invites Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/label/{label_id}/invites/accept": {
+      "post": {
+        "tags": [
+          "Label Sharing"
+        ],
+        "summary": "Accept Label Invite",
+        "description": "Accept a label invite: the label and the cards in it appear. Returns the label.",
+        "operationId": "accept_label_invite_api_label__label_id__invites_accept_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "label_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Label Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabelReadAPI"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/label/{label_id}/invites/decline": {
+      "post": {
+        "tags": [
+          "Label Sharing"
+        ],
+        "summary": "Decline Label Invite",
+        "description": "Decline a label invite. The owner can invite again.",
+        "operationId": "decline_label_invite_api_label__label_id__invites_decline_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "label_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Label Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -4093,7 +4561,7 @@
           "Checklist Public Share"
         ],
         "summary": "Update Public Checklist Item",
-        "description": "Edit an item's text on a publicly shared checklist (anonymous, edit).",
+        "description": "Edit an item on a publicly shared checklist (anonymous). 'collapsed' requires a check link, everything else an edit link.",
         "operationId": "update_public_checklist_item_api_public_checklist__token__item__checklist_item_id__patch",
         "parameters": [
           {
@@ -4503,6 +4971,431 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CheckListItemPositionsBulkUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkItemOpResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public/checklist/{token}/items/check-all": {
+      "post": {
+        "tags": [
+          "Checklist Public Share"
+        ],
+        "summary": "Check Public Section",
+        "description": "Check every item of one section on a publicly shared checklist (anonymous, check).",
+        "operationId": "check_public_section_api_public_checklist__token__items_check_all_post",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          },
+          {
+            "name": "share_grant",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Share Grant"
+            }
+          },
+          {
+            "name": "x-share-grant",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Share-Grant"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckListSectionRef"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkItemOpResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public/checklist/{token}/items/uncheck-all": {
+      "post": {
+        "tags": [
+          "Checklist Public Share"
+        ],
+        "summary": "Uncheck Public Section",
+        "description": "Uncheck every item of one section on a publicly shared checklist (anonymous, check).",
+        "operationId": "uncheck_public_section_api_public_checklist__token__items_uncheck_all_post",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          },
+          {
+            "name": "share_grant",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Share Grant"
+            }
+          },
+          {
+            "name": "x-share-grant",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Share-Grant"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckListSectionRef"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkItemOpResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public/checklist/{token}/items/delete-checked": {
+      "post": {
+        "tags": [
+          "Checklist Public Share"
+        ],
+        "summary": "Delete Public Checked Items",
+        "description": "Delete the checked items of one section on a publicly shared checklist (anonymous, edit).",
+        "operationId": "delete_public_checked_items_api_public_checklist__token__items_delete_checked_post",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          },
+          {
+            "name": "share_grant",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Share Grant"
+            }
+          },
+          {
+            "name": "x-share-grant",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Share-Grant"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckListSectionRef"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkItemOpResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public/checklist/{token}/items/delete-section": {
+      "post": {
+        "tags": [
+          "Checklist Public Share"
+        ],
+        "summary": "Delete Public Section",
+        "description": "Delete a heading together with all items of its section on a publicly shared checklist (anonymous, edit).",
+        "operationId": "delete_public_section_api_public_checklist__token__items_delete_section_post",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          },
+          {
+            "name": "share_grant",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Share Grant"
+            }
+          },
+          {
+            "name": "x-share-grant",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Share-Grant"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckListSectionRef"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkItemOpResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public/checklist/{token}/items/set-kind": {
+      "post": {
+        "tags": [
+          "Checklist Public Share"
+        ],
+        "summary": "Set Public Item Kind",
+        "description": "Turn an item into a heading or back on a publicly shared checklist (anonymous, edit).",
+        "operationId": "set_public_item_kind_api_public_checklist__token__items_set_kind_post",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          },
+          {
+            "name": "share_grant",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Share Grant"
+            }
+          },
+          {
+            "name": "x-share-grant",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Share-Grant"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckListItemSetKind"
               }
             }
           }
@@ -5202,7 +6095,7 @@
           "Checklist Items"
         ],
         "summary": "Update Checklist Item",
-        "description": "Update an existing item in a checklist.",
+        "description": "Update an existing item in a checklist. 'collapsed' requires 'check', everything else 'edit'.",
         "operationId": "update_checklist_item_api_checklist__checklist_id__item__checklist_item_id__patch",
         "security": [
           {
@@ -5329,7 +6222,7 @@
           "Checklist Items"
         ],
         "summary": "Delete Checked Items",
-        "description": "Soft-delete every currently-checked item of a checklist in a single operation. Unchecked subitems of a deleted item stay and become normal items. Requires 'edit'. Offline-safe (one outbox op); idempotent on replay (already-tombstoned items are skipped).",
+        "description": "Soft-delete every currently-checked item of a checklist in a single operation, or only those of one section. Headings stay. Unchecked subitems of a deleted item stay and become normal items. Requires 'edit'. Offline-safe (one outbox op); idempotent on replay (already-tombstoned items are skipped).",
         "operationId": "delete_checked_items_api_checklist__checklist_id__items_delete_checked_post",
         "security": [
           {
@@ -5348,6 +6241,141 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CheckListSectionRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Section"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkItemOpResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/checklist/{checklist_id}/items/delete-section": {
+      "post": {
+        "tags": [
+          "Checklist Items"
+        ],
+        "summary": "Delete Section",
+        "description": "Soft-delete a heading together with all items of its section, checked or not. To delete only the heading, delete it like an item: its items then join the section above. Requires 'edit'. Offline-safe (one outbox op); idempotent on replay.",
+        "operationId": "delete_section_api_checklist__checklist_id__items_delete_section_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "checklist_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Checklist Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckListSectionRef"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkItemOpResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/checklist/{checklist_id}/items/set-kind": {
+      "post": {
+        "tags": [
+          "Checklist Items"
+        ],
+        "summary": "Set Item Kind",
+        "description": "Turn an item into a heading or a heading into an item, optionally with a new text. A new heading loses its tick, and subitems right below it become normal items. Requires 'edit'. Offline-safe (one outbox op); idempotent on replay, an item that no longer exists is skipped.",
+        "operationId": "set_item_kind_api_checklist__checklist_id__items_set_kind_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "checklist_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Checklist Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckListItemSetKind"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -5378,7 +6406,7 @@
           "Checklist Items"
         ],
         "summary": "Remove Duplicate Items",
-        "description": "Soft-delete duplicate items of a checklist in a single operation. Items are duplicates when their text matches ignoring case and whitespace. Per group the topmost unchecked copy stays, otherwise the topmost copy. Subitems of a removed item become normal items. Requires 'edit'. Offline-safe (one outbox op); idempotent on replay.",
+        "description": "Soft-delete duplicate items of a checklist in a single operation. Items are duplicates when their text matches ignoring case and whitespace. Per group the topmost unchecked copy stays, otherwise the topmost copy. Sections are compared with each other, headings are ignored. Subitems of a removed item become normal items. Requires 'edit'. Offline-safe (one outbox op); idempotent on replay.",
         "operationId": "remove_duplicate_items_api_checklist__checklist_id__items_remove_duplicates_post",
         "security": [
           {
@@ -5427,7 +6455,7 @@
           "Checklist Items"
         ],
         "summary": "Sort Items By Name",
-        "description": "Sort all items of a checklist (checked and unchecked) A to Z once by rewriting their positions to 1, 2, 3, ... Subitems stay with their item and are sorted within it. Natural order, ignoring case, accents and whitespace; empty items go last. Manual reordering keeps working afterwards. Requires 'edit'. Offline-safe (one outbox op); idempotent on replay.",
+        "description": "Sort all items of a checklist (checked and unchecked) A to Z once by rewriting their positions to 1, 2, 3, ... Each section is sorted on its own and headings keep their order. Subitems stay with their item and are sorted within it. Natural order, ignoring case, accents and whitespace; empty items go last. Manual reordering keeps working afterwards. Requires 'edit'. Offline-safe (one outbox op); idempotent on replay.",
         "operationId": "sort_items_by_name_api_checklist__checklist_id__items_sort_by_name_post",
         "security": [
           {
@@ -5973,7 +7001,7 @@
           "Checklist Items State"
         ],
         "summary": "Set Checklist Item Checked State",
-        "description": "Set the chacked value for a specific checklist item",
+        "description": "Set the checked value for a specific checklist item. Has no effect on a heading.",
         "operationId": "set_checklist_item_checked_state_api_checklist__checklist_id__item__checklist_item_id__state_patch",
         "security": [
           {
@@ -6042,7 +7070,7 @@
           "Checklist Items State"
         ],
         "summary": "Uncheck All Items",
-        "description": "Uncheck every currently-checked item of a checklist in a single operation. Requires 'check'. Offline-safe (one outbox op) and trivially idempotent on replay.",
+        "description": "Uncheck every currently-checked item of a checklist in a single operation, or only those of one section. Requires 'check'. Offline-safe (one outbox op) and trivially idempotent on replay.",
         "operationId": "uncheck_all_items_api_checklist__checklist_id__items_uncheck_all_post",
         "security": [
           {
@@ -6061,6 +7089,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CheckListSectionRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Section"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -6091,7 +7136,7 @@
           "Checklist Items State"
         ],
         "summary": "Check All Items",
-        "description": "Check every currently-unchecked item of a checklist in a single operation. Requires 'check'. Offline-safe (one outbox op) and trivially idempotent on replay.",
+        "description": "Check every currently-unchecked item of a checklist in a single operation, or only those of one section. Requires 'check'. Offline-safe (one outbox op) and trivially idempotent on replay.",
         "operationId": "check_all_items_api_checklist__checklist_id__items_check_all_post",
         "security": [
           {
@@ -6110,6 +7155,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CheckListSectionRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Section"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -6199,7 +7261,7 @@
           "Checklist Labels"
         ],
         "summary": "List Labels",
-        "description": "List all labels of the current user",
+        "description": "List all labels of the current user: own ones and accepted shared ones, in the user's own order.",
         "operationId": "list_labels_api_label_get",
         "responses": {
           "200": {
@@ -6695,7 +7757,7 @@
           "Client Sync"
         ],
         "summary": "Get Changes",
-        "description": "Delta feed (2.0 sync). Returns everything visible to the caller that changed since their cursor.\n\n**Cursor** \u2014 pass the previous response's `next_cursor` as `since` (start at `0` for a fresh device). The cursor is a global, server-set, strictly monotonic `server_seq` stamped on every syncable write; it is client-owned and per-device (the server keeps no per-client state). A `since` greater than the server's high-water mark (client ahead of a reset/restored DB) returns `full_resync=true` with the full accessible state.\n\n**Access changes** \u2014 cards the caller just gained access to are shipped in full (card + all items), since their rows predate the grant. Cards the caller lost access to are returned in `removed_checklist_ids`; to compute that, pass the ids the client currently caches as a comma-separated `known` query param.",
+        "description": "Delta feed (2.0 sync). Returns everything visible to the caller that changed since their cursor.\n\n**Cursor** \u2014 pass the previous response's `next_cursor` as `since` (start at `0` for a fresh device). The cursor is a global, server-set, strictly monotonic `server_seq` stamped on every syncable write; it is client-owned and per-device (the server keeps no per-client state). A `since` greater than the server's high-water mark (client ahead of a reset/restored DB) returns `full_resync=true` with the full accessible state.\n\n**Access changes** \u2014 cards the caller just gained access to are shipped in full (card + all items), since their rows predate the grant. Cards the caller lost access to are returned in `removed_checklist_ids`. To compute that, pass the ids the client currently caches as a comma-separated `known` query param. Accessible cards missing from `known` are shipped in full as well.",
         "operationId": "get_changes_api_changes_get",
         "security": [
           {
@@ -6728,10 +7790,10 @@
                   "type": "null"
                 }
               ],
-              "description": "Comma-separated checklist ids the client currently has cached. Used to compute removed_checklist_ids (access revocations). Omit on the first pull.",
+              "description": "Comma-separated checklist ids the client currently has cached. Used to compute removed_checklist_ids (access revocations) and to ship accessible cards the client is missing. Send it empty when no card is cached. Omit on the first pull.",
               "title": "Known"
             },
-            "description": "Comma-separated checklist ids the client currently has cached. Used to compute removed_checklist_ids (access revocations). Omit on the first pull."
+            "description": "Comma-separated checklist ids the client currently has cached. Used to compute removed_checklist_ids (access revocations) and to ship accessible cards the client is missing. Send it empty when no card is cached. Omit on the first pull."
           }
         ],
         "responses": {
@@ -7503,6 +8565,15 @@
             },
             "type": "array",
             "title": "Labels"
+          },
+          "private_label_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Private Label Ids",
+            "description": "Those of `labels` that only the caller sees on this card, also when the label is shared: the caller attached them, the owner of the card did not. Always empty on the caller's own cards."
           }
         },
         "type": "object",
@@ -7513,7 +8584,8 @@
           "my_permission",
           "color",
           "position",
-          "labels"
+          "labels",
+          "private_label_ids"
         ],
         "title": "CheckListApiWithSubObj"
       },
@@ -7654,6 +8726,22 @@
               }
             ],
             "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "item",
+              "heading"
+            ],
+            "title": "Kind",
+            "description": "'heading' starts a section: every item below it, up to the next heading, belongs to it. A heading is never checked, never indented and never counted.",
+            "default": "item"
+          },
+          "collapsed": {
+            "type": "boolean",
+            "title": "Collapsed",
+            "description": "Heading only: whether the open items of its section are hidden. Shared by everyone on the card.",
+            "default": false
           },
           "position": {
             "anyOf": [
@@ -7902,6 +8990,22 @@
             "format": "uuid",
             "title": "Checklist Id"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "item",
+              "heading"
+            ],
+            "title": "Kind",
+            "description": "'heading' starts a section: every item below it, up to the next heading, belongs to it. A heading is never checked, never indented and never counted.",
+            "default": "item"
+          },
+          "collapsed": {
+            "type": "boolean",
+            "title": "Collapsed",
+            "description": "Heading only: whether the open items of its section are hidden. Shared by everyone on the card.",
+            "default": false
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time",
@@ -7923,6 +9027,44 @@
           "state"
         ],
         "title": "CheckListItemRead"
+      },
+      "CheckListItemSetKind": {
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Item Id",
+            "description": "The item to convert. Skipped if it no longer exists."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "item",
+              "heading"
+            ],
+            "title": "Kind",
+            "description": "'heading' starts a section: every item below it, up to the next heading, belongs to it. A heading is never checked, never indented and never counted."
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text",
+            "description": "New text, omit to keep the current one."
+          }
+        },
+        "type": "object",
+        "required": [
+          "item_id",
+          "kind"
+        ],
+        "title": "CheckListItemSetKind",
+        "description": "Turn an item into a heading or back."
       },
       "CheckListItemStateApiCreate": {
         "properties": {
@@ -7978,6 +9120,12 @@
             ],
             "title": "Text",
             "description": "The display name of the list"
+          },
+          "collapsed": {
+            "type": "boolean",
+            "title": "Collapsed",
+            "description": "Heading only: whether the open items of its section are hidden. Shared by everyone on the card.",
+            "default": false
           }
         },
         "type": "object",
@@ -8271,6 +9419,22 @@
         "type": "object",
         "title": "CheckListPositionUpdate"
       },
+      "CheckListSectionRef": {
+        "properties": {
+          "section_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Section Id",
+            "description": "Id of the section's heading. If the heading no longer exists, nothing is changed."
+          }
+        },
+        "type": "object",
+        "required": [
+          "section_id"
+        ],
+        "title": "CheckListSectionRef",
+        "description": "Limits a bulk operation to one section of the card."
+      },
       "CheckListUpdate": {
         "properties": {
           "name": {
@@ -8357,7 +9521,19 @@
               "$ref": "#/components/schemas/CheckListItemRead"
             },
             "type": "array",
-            "title": "Items"
+            "title": "Items",
+            "description": "The first rows of the card, headings included. Can exceed the limit by the headings and items the shown rows belong to."
+          },
+          "sections": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SectionCountsRead"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "type": "object",
+            "title": "Sections",
+            "description": "Counts per section, by the id of its heading."
           },
           "item_count": {
             "type": "integer",
@@ -8723,6 +9899,75 @@
         ],
         "title": "LabelCreate"
       },
+      "LabelInviteRead": {
+        "properties": {
+          "label_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Label Id"
+          },
+          "label_name": {
+            "type": "string",
+            "title": "Label Name"
+          },
+          "color_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color Id"
+          },
+          "permission": {
+            "$ref": "#/components/schemas/SharePermission"
+          },
+          "inviter_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Inviter Id"
+          },
+          "inviter_user_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inviter User Name"
+          },
+          "inviter_display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inviter Display Name"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label_id",
+          "label_name",
+          "permission",
+          "inviter_id",
+          "created_at"
+        ],
+        "title": "LabelInviteRead",
+        "description": "A pending label invite as the invitee sees it."
+      },
       "LabelReadAPI": {
         "properties": {
           "id": {
@@ -8785,6 +10030,36 @@
                 "type": "null"
               }
             ]
+          },
+          "my_permission": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "view",
+              "check",
+              "edit"
+            ],
+            "title": "My Permission",
+            "description": "'owner' for an own label, otherwise the level it is shared with the caller at.",
+            "default": "owner"
+          },
+          "is_shared": {
+            "type": "boolean",
+            "title": "Is Shared",
+            "description": "True when at least one other user has accepted the label.",
+            "default": false
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name",
+            "description": "Name of the owner, for labels of others. Always set in label lists, may be missing on the labels of a card."
           }
         },
         "type": "object",
@@ -8795,6 +10070,73 @@
           "color"
         ],
         "title": "LabelReadAPI"
+      },
+      "LabelShareRead": {
+        "properties": {
+          "user_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "User Id"
+          },
+          "user_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Name"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "permission": {
+            "$ref": "#/components/schemas/SharePermission"
+          },
+          "status": {
+            "$ref": "#/components/schemas/LabelShareStatus"
+          },
+          "via_group": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Via Group"
+          }
+        },
+        "type": "object",
+        "required": [
+          "user_id",
+          "permission",
+          "status"
+        ],
+        "title": "LabelShareRead",
+        "description": "One recipient of a label. Shares that are over are not listed."
+      },
+      "LabelShareStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "accepted",
+          "declined",
+          "ended",
+          "left"
+        ],
+        "title": "LabelShareStatus"
       },
       "LabelUpdate": {
         "properties": {
@@ -9121,6 +10463,8 @@
         "enum": [
           "card_shared",
           "card_invited",
+          "label_shared",
+          "label_invited",
           "public_link_opened",
           "reminder_due"
         ],
@@ -10141,6 +11485,23 @@
         "title": "ReminderUpdate",
         "description": "A partial update. A field that is absent keeps its stored value.\n\nThe card and the time zone are not in here on purpose: a reminder is about\none card for its whole life, and its zone is a snapshot taken at creation\n(plan decision 5) so that changing the account's zone later does not shift\nevery existing recurring reminder."
       },
+      "SectionCountsRead": {
+        "properties": {
+          "item_count": {
+            "type": "integer",
+            "title": "Item Count",
+            "default": 0
+          },
+          "item_checked_count": {
+            "type": "integer",
+            "title": "Item Checked Count",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "SectionCountsRead",
+        "description": "Item counts of one section over all its items, loaded or not."
+      },
       "SharePermission": {
         "type": "string",
         "enum": [
@@ -10199,6 +11560,39 @@
             ],
             "title": "Via Group",
             "description": "Set to the OIDC group name when this collaborator's access was materialized from a group share (rather than an explicit individual share). The people-list UI hides these rows \u2014 they are represented by the group in the group-share list \u2014 so only explicit shares are shown."
+          },
+          "direct_permission": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SharePermission"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Level of the direct share, individual or through a group. Empty if there is none. `permission` is the level that counts, over all sources."
+          },
+          "direct_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShareStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Status of the direct share."
+          },
+          "via_label": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ViaLabel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The shared label that gives this user access. Can only be changed on the label."
           }
         },
         "type": "object",
@@ -10264,7 +11658,7 @@
             "type": "string",
             "format": "uuid",
             "title": "Cl Id",
-            "description": "Checklist that has to be updated by the client"
+            "description": "Checklist that has to be updated by the client. The label for a 'label' event."
           },
           "cli_id": {
             "anyOf": [
@@ -10296,6 +11690,7 @@
               "share_invited",
               "share_removed",
               "notification",
+              "label",
               "changes_available"
             ],
             "title": "Upd Prop"
@@ -11118,6 +12513,29 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "ViaLabel": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          },
+          "permission": {
+            "$ref": "#/components/schemas/SharePermission"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "display_name",
+          "permission"
+        ],
+        "title": "ViaLabel"
       }
     },
     "securitySchemes": {

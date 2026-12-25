@@ -59,24 +59,39 @@ function available(): boolean {
   return typeof indexedDB !== "undefined";
 }
 
-/** Read one store's persisted snapshot (or undefined if absent). */
-export async function readSnapshot<T = unknown>(storeId: string): Promise<T | undefined> {
-  if (!available()) return undefined;
+/** Read the persisted store snapshots and the cursor they belong to, in one transaction:
+ *  another tab may store a newer board at any time. */
+export async function readSnapshots(
+  storeIds: string[]
+): Promise<{ snapshots: Record<string, unknown>; cursor: number }> {
+  if (!available()) return { snapshots: {}, cursor: 0 };
   try {
     const db = await open();
-    return (await db.get(STORE, storeId)) as T | undefined;
+    const tx = db.transaction(STORE, "readonly");
+    const [cursor, ...values] = await Promise.all([CURSOR_KEY, ...storeIds].map((key) => tx.store.get(key)));
+    return {
+      snapshots: Object.fromEntries(storeIds.map((id, i) => [id, values[i]])),
+      cursor: typeof cursor === "number" ? cursor : 0,
+    };
   } catch (err) {
-    console.warn(`[localFirst] failed to read snapshot for "${storeId}"`, err);
-    return undefined;
+    console.warn("[localFirst] failed to read snapshots", err);
+    return { snapshots: {}, cursor: 0 };
   }
 }
 
-/** Persist one or more store snapshots in a single transaction. */
-export async function writeSnapshots(entries: Record<string, unknown>): Promise<void> {
+/**
+ * Persist one or more store snapshots in a single transaction.
+ *
+ * All tabs share this database. `coveredSeq` is the cursor up to which the caller knows
+ * the board; if another tab has stored a newer one, nothing is written. Without it the
+ * entries are always written (they are not part of the board).
+ */
+export async function writeSnapshots(entries: Record<string, unknown>, coveredSeq?: number): Promise<void> {
   if (!available()) return;
   try {
     const db = await open();
     const tx = db.transaction(STORE, "readwrite");
+    if (coveredSeq !== undefined && ((await tx.store.get(CURSOR_KEY)) ?? 0) > coveredSeq) return;
     await Promise.all([
       ...Object.entries(entries).map(([key, value]) => tx.store.put(value, key)),
       tx.done,
@@ -99,9 +114,13 @@ export async function readCursor(): Promise<number> {
   }
 }
 
-/** Persist the sync cursor (`next_cursor` from GET /api/changes). */
-export async function writeCursor(cursor: number): Promise<void> {
-  await writeSnapshots({ [CURSOR_KEY]: cursor });
+/**
+ * Persist the sync cursor (`next_cursor` from GET /api/changes) together with the store
+ * state it covers, in one transaction. A cursor ahead of the stored state loses data: the
+ * server never sends those rows again. Does nothing if another tab is further already.
+ */
+export async function writeCursor(cursor: number, snapshots: Record<string, unknown>): Promise<void> {
+  await writeSnapshots({ ...snapshots, [CURSOR_KEY]: cursor }, cursor);
 }
 
 /** The user id this local cache belongs to (null on a fresh device — Chunk A1). */

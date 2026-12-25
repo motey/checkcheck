@@ -23,6 +23,8 @@ the run script selected, so the two scripts together exercise both code paths.
 
 import os
 import time
+import uuid
+from urllib.parse import quote
 
 import pytest
 import requests
@@ -481,6 +483,52 @@ def test_restrict_caller_can_share_own_group_but_not_a_foreign_one():
         access_token=owner_token,
         expected_http_code=403,
     )
+
+    # An owner who has left the group can still end its shares, but not grant again.
+    label_id = req(
+        "api/label", "post", b={"display_name": "GroupRestrict"}, access_token=owner_token
+    )["id"]
+    label_path = f"api/label/{label_id}/shares/group"
+    req(
+        f"{label_path}/{own_group}",
+        "put",
+        b={"permission": "view"},
+        access_token=owner_token,
+    )
+    _set_groups(req("api/user/me", access_token=owner_token)["id"], [])
+    _share_group(
+        checklist_id,
+        own_group,
+        "edit",
+        access_token=owner_token,
+        expected_http_code=403,
+    )
+    _revoke_group(checklist_id, own_group, access_token=owner_token)
+    assert _group_shares(checklist_id, access_token=owner_token) == []
+    assert req(f"api/checklist/{checklist_id}/shares", access_token=owner_token) == []
+    req(f"{label_path}/{own_group}", "delete", access_token=owner_token)
+    assert req(label_path, access_token=owner_token) == []
+
+
+@requires_invite_off
+def test_group_name_with_slashes():
+    """Keycloak can send full group paths."""
+    group = f"/family-{uuid.uuid4().hex[:8]}/kids"
+    encoded = quote(group, safe="")
+    _, member_id = _make_user(f"slash-member-{uuid.uuid4().hex[:8]}")
+    _set_groups(member_id, [group])
+    checklist_id = _create_checklist("SlashGroup")
+    label_id = req("api/label", "post", b={"display_name": "SlashGroup"})["id"]
+    for path in (
+        f"api/checklist/{checklist_id}/shares/group",
+        f"api/label/{label_id}/shares/group",
+    ):
+        result = req(f"{path}/{encoded}", "put", b={"permission": "view"})
+        dict_must_contain(result, {"group": group, "added": 1})
+        assert [g["group"] for g in req(path)] == [group]
+        req(f"{path}/{encoded}", "delete")
+        assert req(path) == []
+        req(f"{path}/", "put", b={"permission": "view"}, expected_http_code=422)
 
 
 # ── reconcile on OIDC login (the "living" part) ───────────────────────────────

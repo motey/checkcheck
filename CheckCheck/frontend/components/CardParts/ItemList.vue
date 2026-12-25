@@ -9,6 +9,7 @@
            CardPartsItemRow in its store-coupled CheckListItem, the public viewer
            in its own anonymous adapter. Both get the same <li>, the same drag
            wiring and the same ref registration. -->
+      <CardPartsSectionTitle v-if="rowsById.get(item.id)?.sectionTitle" :heading="rowsById.get(item.id)!.sectionTitle!" />
       <CardPartsSubitemContext v-if="rowsById.get(item.id)?.contextParent" class="pl-7" :parent="rowsById.get(item.id)!.contextParent!" />
       <slot name="item" :item="item" :level="levelOf(item.id)" :can-indent="rowsById.get(item.id)?.canIndent ?? false"
         :register-ref="(el: any) => registerItemRef(item.id, el)" />
@@ -29,7 +30,7 @@ import { useDragAndDrop } from "@formkit/drag-and-drop/vue";
 import { animations } from "@formkit/drag-and-drop";
 import { computed, ref } from "vue";
 import type { PropType } from "vue";
-import type { ItemRow } from "@/utils/itemTree";
+import { isHeading, type ItemRow } from "@/utils/itemTree";
 
 const props = defineProps({
   // What to show, from itemRows() in utils/itemTree.ts.
@@ -59,8 +60,9 @@ const dropCount = ref(0);
 const rowsById = computed(() => new Map(props.rows.map((row) => [row.item.id, row])));
 const levelOf = (id: string) => rowsById.value.get(id)?.level ?? 0;
 
-// Subitems of the item being dragged: they come along, so they are folded away
-// until the drop instead of staying behind as if they did not.
+// Rows folded away until the drop. An item takes its subitems along, so they must not
+// stay behind as if they did not. While a heading is dragged all items are hidden: what
+// remains are the headings, and every place between them is a section border.
 const hiddenWhileDragging = ref<ReadonlySet<string>>(new Set());
 
 watchEffect(() => {
@@ -88,9 +90,12 @@ function focusItem(id: string) {
 }
 defineExpose({ focusItem });
 
-/** The shown subitems of an item: the level 1 rows right below it. */
-function subitemIdsOf(id: string): Set<string> {
+/** The rows to hide while `id` is dragged. */
+function idsToFold(id: string): Set<string> {
   const at = props.rows.findIndex((row) => row.item.id === id);
+  if (at !== -1 && isHeading(props.rows[at]!.item)) {
+    return new Set(props.rows.filter((row) => !isHeading(row.item)).map((row) => row.item.id));
+  }
   const ids = new Set<string>();
   if (at === -1 || props.rows[at]!.level === 1) return ids;
   for (const row of props.rows.slice(at + 1)) {
@@ -108,16 +113,20 @@ const [ItemsView, draggableItems] = useDragAndDrop(checklistItems, {
   // tends to claim as a scroll instead — so no sort ever fires. Requiring a
   // press-and-hold to arm lets a normal touch still scroll the item list.
   // Desktop native mouse drag is unaffected.
+  // Pressing a handle takes the focus from the field or button that had it. FormKit's
+  // blur handler then makes the pressed row undraggable again (it assumes a list
+  // without handles), and the drag never starts. pointerdown has set all it needs.
+  handleNodeBlur: () => {},
   longPress: true,
   longPressDuration: 250,
   longPressClass: "list-item-longpress",
   onDragstart: (event) => {
     dragInProgress = true;
     const id = (event.draggedNode.data.value as CheckListItemType).id;
-    const subitems = subitemIdsOf(id);
+    const folded = idsToFold(id);
     // Not in the same tick: browsers cancel a native drag when the layout changes
     // during dragstart.
-    if (subitems.size) setTimeout(() => { if (dragInProgress) hiddenWhileDragging.value = subitems; });
+    if (folded.size) setTimeout(() => { if (dragInProgress) hiddenWhileDragging.value = folded; });
   },
   onDragend: (event) => {
     dragInProgress = false;

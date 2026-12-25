@@ -5,6 +5,29 @@ changes see [`../CHANGELOG.md`](../CHANGELOG.md).
 
 ---
 
+## 1.2.0: headings, subitems and shared labels (migrations `0021` and `0022`)
+
+Pull the new image and restart. Both migrations run by themselves at the first
+start, and there are no configuration changes. Back up the database before the
+upgrade: 1.1.2 cannot run on the migrated database, so going back means restoring
+that backup (see [Backups](deployment.md#backups)).
+
+- **`0021`** adds the columns `kind` and `collapsed` to `checklist_item`. All
+  existing items stay normal items.
+- **`0022`** adds the tables `label_share` and `label_group_share`, and four columns
+  to `checklist_collaborator` that record whether access comes from a direct share
+  or from a label. Existing shares keep their level and status.
+
+If you use the API with your own scripts:
+
+- The items of a card now include its headings (`kind: "heading"`). Skip them if you
+  only want items.
+- `GET /api/label` also returns labels that others share with you. Check
+  `my_permission` before you change one.
+- `indentation` of an item accepts only `0` and `1`.
+
+---
+
 ## 1.1.2: the login survives a closed phone app (no migration)
 
 1.1.2 has no database migrations. Pull the new image and restart; nobody has to

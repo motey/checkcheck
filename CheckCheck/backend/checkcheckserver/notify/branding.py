@@ -48,6 +48,8 @@ def foreground_for(hex_color: str) -> str:
 _TYPE_ACCENT: dict = {
     "card_shared": ("\U0001F465", "#2563eb"),  # busts in silhouette, blue
     "card_invited": ("✉", "#7c3aed"),  # envelope, violet
+    "label_shared": ("\U0001F3F7", "#2563eb"),  # label, blue
+    "label_invited": ("✉", "#7c3aed"),  # envelope, violet
     "public_link_opened": ("\U0001F517", "#0891b2"),  # link, teal
     "reminder_due": ("⏰", "#d97706"),  # alarm clock, amber
 }

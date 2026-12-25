@@ -206,3 +206,9 @@ class CheckListApiWithSubObj(CheckListApi):
     color: Optional[ChecklistColorScheme]
     position: CheckListPositionPublicWithoutChecklistID
     labels: list[LabelReadAPI]
+    # Per caller, no column. See ChecklistLabelCRUD.scope_labels_to_caller.
+    private_label_ids: list[uuid.UUID] = Field(
+        description="Those of `labels` that only the caller sees on this card, also when "
+        "the label is shared: the caller attached them, the owner of the card did not. "
+        "Always empty on the caller's own cards.",
+    )

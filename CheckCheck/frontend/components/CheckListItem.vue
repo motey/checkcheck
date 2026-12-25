@@ -7,6 +7,7 @@
     :edit-mode="parentEditMode"
     :level="level"
     :can-indent="canIndent"
+    :counts="sectionCount"
     :search-query="searchQuery"
     :text-color="textColor"
     @toggle="toggleCheck()"
@@ -15,6 +16,11 @@
     @add-after="emit('addItemAfter', checkListItem!.id)"
     @indent="emit('indentItem', checkListItem!.id)"
     @outdent="emit('outdentItem', checkListItem!.id)"
+    @set-kind="onSetKind"
+    @set-collapsed="(collapsed: boolean) => run((cl, id) => checkListsItemStore.setCollapsed(cl, id, collapsed))"
+    @check-section="onCheckSection"
+    @delete-checked="run((cl, id) => checkListsItemStore.deleteCheckedItems(cl, id))"
+    @delete-section="run((cl, id) => checkListsItemStore.deleteSection(cl, id))"
     @focus="onTextFocus"
     @blur="onTextBlur"
   >
@@ -58,7 +64,7 @@ import type { PropType } from "vue";
 import { useCheckListsItemStore } from "@/stores/checklist_item";
 import { markEditing, clearEditing } from "@/utils/editGuard";
 import { findMatchingCheckedItems } from "@/utils/normalizeItemText";
-import type { ItemLevel } from "@/utils/itemTree";
+import { isHeading, type ItemKind, type ItemLevel } from "@/utils/itemTree";
 import { revealRow } from "@/utils/revealRow";
 
 const props = defineProps({
@@ -111,7 +117,7 @@ const suggestions = computed<CheckListItemType[]>(() => {
   if (props.parentCheckList.suggest_existing_items === false) return [];
   if (!canEdit.value) return [];
   if (!textFocused.value) return [];
-  if (props.checkListItem?.state.checked) return [];
+  if (!props.checkListItem || props.checkListItem.state.checked || isHeading(props.checkListItem)) return [];
   const checkedItems = checkListsItemStore.getCheckListItems(props.parentCheckList.id, true);
   return findMatchingCheckedItems(checkedItems, props.checkListItem?.id, localText.value);
 });
@@ -173,6 +179,29 @@ function toggleCheck() {
     );
   })();
   emit("checkedItem");
+}
+
+// ── Headings ─────────────────────────────────────────────────────────────────
+const toast = useToast();
+const sectionCount = computed(() =>
+  props.checkListItem && isHeading(props.checkListItem)
+    ? checkListsItemStore.getSectionCounts(props.parentCheckList.id)[props.checkListItem.id]
+    : undefined
+);
+
+/** A write on this row that the user started; a failure (online only) is reported. */
+function run(write: (checkListId: string, itemId: string) => Promise<unknown>) {
+  write(props.parentCheckList.id, props.checkListItem!.id).catch(() => {
+    toast.add({ title: "Could not save the change", color: "error" });
+  });
+}
+function onSetKind(kind: ItemKind, text?: string) {
+  run((cl, id) => checkListsItemStore.setKind(cl, id, kind, text));
+}
+function onCheckSection(checked: boolean) {
+  run((cl, id) =>
+    checked ? checkListsItemStore.checkAllItems(cl, id) : checkListsItemStore.uncheckAllItems(cl, id)
+  );
 }
 
 let textColor = props.parentCheckList!.color?.dark_text ? "#fff" : "#000";

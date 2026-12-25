@@ -256,7 +256,7 @@ SHARING_PUBLIC_LINKS_ENABLED: true
 # Required:    False
 # Default:     false
 # Env-var:     'SHARING_REQUIRE_INVITE_ACCEPT'
-# Description: When true, sharing a card creates a pending invite that the recipient must accept before the card appears for them. When false, sharing adds the collaborator immediately.
+# Description: When true, sharing a card or a label creates a pending invite that the recipient must accept before it appears for them. When false, sharing gives access immediately.
 SHARING_REQUIRE_INVITE_ACCEPT: false
 
 # ## SHARING_PUBLIC_LINK_EMAIL_ENABLED - Allow mailing a public link ###
@@ -481,7 +481,7 @@ NOTIFY_EMAIL_SUPPRESS_WINDOW_SECONDS: 120
 # Type:        Dictionary of (str, Dictionary of (str, str))
 # Required:    False
 # Env-var:     'NOTIFY_DEFAULT_MODES'
-# Description: The delivery mode used for a notification type and channel when the user has not chosen one. Keyed by notification type (`card_shared`, `card_invited`, `public_link_opened`, `reminder_due`), then by channel (`in_app`, `email`, `webhook`). Modes are `off`, `immediate`, `hourly` and `daily`; `in_app` and `webhook` accept only `off` and `immediate`. Users can override every entry unless it is listed in NOTIFY_DISABLED_TYPES.
+# Description: The delivery mode used for a notification type and channel when the user has not chosen one. Keyed by notification type (`card_shared`, `card_invited`, `public_link_opened`, `reminder_due`), then by channel (`in_app`, `email`, `webhook`). Modes are `off`, `immediate`, `hourly` and `daily`; `in_app` and `webhook` accept only `off` and `immediate`. Users can override every entry unless it is listed in NOTIFY_DISABLED_TYPES. The entries for `card_shared` and `card_invited` also apply to shared labels and invitations to labels.
 # Example:
 #  >NOTIFY_DEFAULT_MODES:
 #  >  card_shared:
@@ -586,7 +586,7 @@ NOTIFY_DEFAULT_MODES:
 # Type:        List of str
 # Required:    False
 # Env-var:     'NOTIFY_DISABLED_TYPES'
-# Description: Notification types nobody may receive, whatever their personal settings say. Known types are `card_shared`, `card_invited`, `public_link_opened` and `reminder_due`. The settings UI shows those entries as locked by the administrator. Listing `reminder_due` also stops the reminder scan, so due reminders are not delivered on any channel. Empty by default.
+# Description: Notification types nobody may receive, whatever their personal settings say. Known types are `card_shared`, `card_invited`, `public_link_opened` and `reminder_due`. The settings UI shows those entries as locked by the administrator. Listing `reminder_due` also stops the reminder scan, so due reminders are not delivered on any channel. `card_shared` and `card_invited` also cover shared labels and invitations to labels. Empty by default.
 # Example:
 #  >NOTIFY_DISABLED_TYPES:
 #  >- public_link_opened

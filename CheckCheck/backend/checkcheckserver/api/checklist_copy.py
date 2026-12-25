@@ -4,11 +4,12 @@ Shared by the two card actions that create a card from an existing one:
 
 * **Duplicate** (``POST /checklist/{id}/duplicate``): every item, all unchecked.
 * **Move checked items** (``POST /checklist/{id}/items/move-checked``): only the
-  checked items, which keep their state and are tombstoned in the source card.
+  checked items, which keep their state and are tombstoned in the source card, plus
+  copies of the headings of their sections (the originals stay).
 
 Both copy the card fields (name with a suffix, note, color, view settings) and the
-caller's own labels on the source card. Shares, public links and reminders are
-never copied: the new card belongs to the caller alone. A copy of a card the
+caller's labels on the source card. Shares, public links and reminders are never copied:
+the new card belongs to the caller alone, unless it stays in a shared label. A copy of a card the
 caller has pinned is pinned too; the client sends the board slot (right after the
 source, see utils/cardCopy.ts) and the pin state along.
 
@@ -23,7 +24,7 @@ source card.
 
 import decimal
 import uuid
-from typing import Dict, Optional, Sequence
+from typing import Dict, List, Optional, Sequence
 
 from fastapi import HTTPException, status
 from sqlmodel import select, col
@@ -39,10 +40,13 @@ from checkcheckserver.db.checklist import CheckListCRUD
 from checkcheckserver.db.checklist_position import CheckListPositionCRUD
 from checkcheckserver.db.checklist_label import ChecklistLabelCRUD
 from checkcheckserver.db.checklist_item import CheckListItemCRUD
-from checkcheckserver.item_tree import ItemTree
+from checkcheckserver.item_tree import ItemTree, is_heading
 from checkcheckserver.model.checklist import CheckList, CheckListCopyRequest
 from checkcheckserver.model.checklist_position import CheckListPosition
 from checkcheckserver.model.checklist_label import CheckListLabel
+from checkcheckserver.model.label import Label
+from checkcheckserver.db.label_share import LabelShareCRUD
+from checkcheckserver.api.label_share_reconcile import label_access_change
 from checkcheckserver.model.checklist_item import CheckListItem
 from checkcheckserver.model.checklist_item_state import CheckListItemState
 from checkcheckserver.model.checklist_item_position import CheckListItemPosition
@@ -117,6 +121,27 @@ async def _resolve_item_ids(
     return {item.id: wanted.get(item.id) or uuid.uuid4() for item in source_items}
 
 
+async def _labels_for_copy(
+    source: CheckList, user_id: uuid.UUID, checklist_label_crud: ChecklistLabelCRUD
+) -> List[Label]:
+    """The labels the copy gets: the caller's own labels on the source, and the shared
+    labels the source is in, where the caller may add cards. A private chip of a shared
+    label is left out, the copy would share what the source does not."""
+    shares = LabelShareCRUD(checklist_label_crud.session)
+    in_label = {
+        link.label_id for link in await shares.list_links(source.id, source.owner_id)
+    }
+    return [
+        label
+        for label in await checklist_label_crud.list_labels_for_user(
+            checklist_id=source.id, user_id=user_id
+        )
+        # Set for the caller by list_labels_for_user.
+        if label.__dict__["my_permission"] in ("owner", "edit")
+        and (label.id in in_label or not label.__dict__["is_shared"])
+    ]
+
+
 async def _next_board_index(
     user_id: uuid.UUID, checklist_position_crud: CheckListPositionCRUD
 ) -> float:
@@ -164,16 +189,11 @@ async def copy_checklist(
 
     ``keep_checked_state=False`` unchecks every copy (duplicate); ``True`` keeps
     each item's state (move). ``move_out_of`` (move) is the item tree of the whole
-    source card: the originals are soft-deleted in the same transaction, and a
+    source card: the original items are soft-deleted in the same transaction, and a
     subitem that is separated from its item, on either card, becomes a normal
-    item."""
+    item. Headings among ``source_items`` are copied (expanded) and stay."""
     session = checklist_crud.session
     item_ids = await _resolve_item_ids(request, source_items, checklist_item_crud)
-    # The caller's own labels on the source (labels are per user; another
-    # collaborator's labels are private to them).
-    labels = await checklist_label_crud.list_labels_for_user(
-        checklist_id=source.id, user_id=user_id
-    )
     if request.position is not None and request.position.index is not None:
         board_index = request.position.index
     else:
@@ -200,48 +220,60 @@ async def copy_checklist(
         pinned=pinned,
         archived=False,
     )
-    session.add(card)
-    session.add(position)
-    # Flush the card first: the item and label rows reference it by foreign key
-    # only (no ORM relationship), so the unit of work cannot order them itself.
-    await session.flush()
+    # Commits everything, and shares the copy if it is in a shared label.
+    async with label_access_change(session, checklist_ids=[card.id]):
+        # Inside the block, so a share cannot end between the check and the write.
+        labels = await _labels_for_copy(source, user_id, checklist_label_crud)
+        session.add(card)
+        session.add(position)
+        # Flush the card first: the item and label rows reference it by foreign key
+        # only (no ORM relationship), so the unit of work cannot order them itself.
+        await session.flush()
 
-    for source_item in source_items:
-        new_item_id = item_ids[source_item.id]
-        session.add(
-            CheckListItem(id=new_item_id, checklist_id=card.id, text=source_item.text)
-        )
-        session.add(
-            CheckListItemPosition(
-                checklist_item_id=new_item_id,
-                index=source_item.position.index,
-                indentation=(
-                    source_item.position.indentation
-                    if move_out_of is None
-                    else int(move_out_of.parent[source_item.id] in item_ids)
-                ),
-            )
-        )
-        session.add(
-            CheckListItemState(
-                checklist_item_id=new_item_id,
-                checked=source_item.state.checked if keep_checked_state else False,
-            )
-        )
-    for label in labels:
-        session.add(
-            CheckListLabel(checklist_id=card.id, label_id=label.id, user_id=user_id)
-        )
-    if move_out_of is not None:
-        # Tombstone the parent item rows only; their state/position children stay,
-        # masked by the tombstone (hard-deleting a child in this session would trip
-        # the cascade crash, see the tombstone notes in docs/development.md).
-        checklist_item_crud.stage_outdent(move_out_of.orphaned_by(set(item_ids)))
-        now = naive_utc_now()
         for source_item in source_items:
-            source_item.deleted_at = now
-            session.add(source_item)
-    await session.commit()
+            new_item_id = item_ids[source_item.id]
+            session.add(
+                CheckListItem(
+                    id=new_item_id,
+                    checklist_id=card.id,
+                    text=source_item.text,
+                    kind=source_item.kind,
+                    collapsed=source_item.collapsed and move_out_of is None,
+                )
+            )
+            session.add(
+                CheckListItemPosition(
+                    checklist_item_id=new_item_id,
+                    index=source_item.position.index,
+                    indentation=(
+                        source_item.position.indentation
+                        if move_out_of is None
+                        else int(move_out_of.parent[source_item.id] in item_ids)
+                    ),
+                )
+            )
+            session.add(
+                CheckListItemState(
+                    checklist_item_id=new_item_id,
+                    checked=source_item.state.checked if keep_checked_state else False,
+                )
+            )
+        for label in labels:
+            session.add(
+                CheckListLabel(checklist_id=card.id, label_id=label.id, user_id=user_id)
+            )
+        if move_out_of is not None:
+            # Tombstone the parent item rows only; their state/position children stay,
+            # masked by the tombstone (hard-deleting a child in this session would trip
+            # the cascade crash, see the tombstone notes in docs/development.md).
+            moved_items = [it for it in source_items if not is_heading(it)]
+            checklist_item_crud.stage_outdent(
+                move_out_of.outdented_by({it.id for it in moved_items})
+            )
+            now = naive_utc_now()
+            for source_item in moved_items:
+                source_item.deleted_at = now
+                session.add(source_item)
     return await load_copy_response(card.id, user_id, checklist_crud, checklist_position_crud, checklist_label_crud)
 
 
@@ -264,7 +296,5 @@ async def load_copy_response(
     scope_position_to_caller(card, user_position)
     attach_my_permission(card, ChecklistAccessLevel.owner)
     # Last, so no query runs after the in-memory reassignment (never committed).
-    card.labels = await checklist_label_crud.list_labels_for_user(
-        checklist_id=checklist_id, user_id=user_id
-    )
+    await checklist_label_crud.scope_labels_to_caller([card], user_id)
     return card

@@ -1,3 +1,4 @@
+import { checklistDeleteOp } from "@/utils/outboxOps";
 import { describe, it, expect, vi } from "vitest";
 import {
   OutboxEngine,
@@ -11,6 +12,7 @@ import {
   partitionResync,
   pendingChecklistIds,
   queuedCreateIds,
+  queuedDeleteIds,
   type OutboxEvent,
   type OutboxOp,
   type OutboxOpInput,
@@ -27,8 +29,11 @@ import {
   itemPositionOp,
   itemStateOp,
   itemUpdateOp,
+  itemsCheckAllOp,
+  itemsDeleteCheckedOp,
   itemsSetCheckedOp,
   itemsSetPositionsOp,
+  itemsSortByNameOp,
 } from "@/utils/outboxOps";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -253,6 +258,10 @@ describe("queuedCreateIds", () => {
     // offline-created card as revoked before its create drains.
     expect(queuedCreateIds(queue, "checklist")).toEqual(new Set(["cl-new"]));
     expect(queuedCreateIds(queue, "item")).toEqual(new Set(["i1"]));
+    expect(queuedDeleteIds(queue, "checklist")).toEqual(new Set());
+    queue.push(op(5, checklistDeleteOp("cl-old")));
+    expect(queuedDeleteIds(queue, "checklist")).toEqual(new Set(["cl-old"]));
+    expect(queuedDeleteIds(queue, "item")).toEqual(new Set());
   });
 });
 
@@ -341,6 +350,47 @@ describe("coalesce", () => {
     // Another card's bulk op is no obstacle, and edits after the bulk op do fold.
     expect(coalesce([op(1, tick), op(2, bulkUncheck("cl2"))], op(3, untick))).toHaveLength(2);
     expect(coalesce(next, op(4, untick))).toHaveLength(3);
+  });
+
+  // The server outdents the subitems of a deleted item, so a later indent has to replay after it.
+  it("does not fold a position into one queued before an item delete of the same card", () => {
+    const queue = [
+      op(1, itemPositionOp("cl1", "sub", { indentation: 0 })),
+      op(2, itemDeleteOp("cl1", "parent")),
+    ];
+    const indent = itemPositionOp("cl1", "sub", { indentation: 1 });
+    const next = coalesce(queue, op(3, indent));
+    expect(next.map((o) => [o.kind, o.request.body?.indentation])).toEqual([
+      ["position", 0],
+      ["delete", undefined],
+      ["position", 1],
+    ]);
+    // Another card's delete is no obstacle, and other edits still fold.
+    expect(coalesce([queue[0]!, op(2, itemDeleteOp("cl2", "x"))], op(3, indent))).toHaveLength(2);
+    const text = [op(1, itemUpdateOp("cl1", "sub", { text: "a" })), queue[1]!];
+    expect(coalesce(text, op(3, itemUpdateOp("cl1", "sub", { text: "b" })))).toHaveLength(2);
+  });
+
+  // Without the heading in its place the server cannot tell which items the section op means.
+  it("keeps the queued ops of a heading that is deleted after a section op", () => {
+    const create = op(1, itemCreateOp("cl1", "h", { text: "H", kind: "heading" } as any));
+    const move = op(2, itemPositionOp("cl1", "h", { index: 5 }));
+    for (const section of [itemsCheckAllOp("cl1", "h", ["i1"]), itemsDeleteCheckedOp("cl1", "h")]) {
+      const next = coalesce([create, move, op(3, section)], op(4, itemDeleteOp("cl1", "h")));
+      expect(next.map((o) => o.seq)).toEqual([1, 2, 3, 4]);
+    }
+    // A section op on another card is no reason to keep it, nor one from before the heading.
+    const other = op(3, itemsCheckAllOp("cl2", "h2", ["i1"]));
+    expect(coalesce([create, move, other], op(4, itemDeleteOp("cl1", "h")))).toEqual([other]);
+    const before = op(0, itemsCheckAllOp("cl1", "h2", ["i1"]));
+    expect(coalesce([before, create, move], op(4, itemDeleteOp("cl1", "h")))).toEqual([before]);
+  });
+
+  // The bulk op works on what the server has by then: the new heading divides the list.
+  it("keeps a new item that is deleted after a bulk op of its card", () => {
+    const create = op(1, itemCreateOp("cl1", "h", { text: "H", kind: "heading" } as any));
+    const next = coalesce([create, op(2, itemsSortByNameOp("cl1"))], op(3, itemDeleteOp("cl1", "h")));
+    expect(next.map((o) => o.kind)).toEqual(["create", "bulk_sort_by_name", "delete"]);
   });
 
   it("keeps a queued indent when its item is deleted (it decides who the subitems belong to)", () => {

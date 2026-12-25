@@ -4,7 +4,7 @@
     :collapsed="!!checkList.checked_items_collapsed"
     :edit-mode="editModeActive"
     :checked-count="checkedItemCount"
-    :unchecked-count="unCheckedItemCount"
+    :open-row-count="openRowCount"
     :show-max-items="showMaxItems"
     @toggle-collapsed="switchCollapseCheckedItems()"
   >
@@ -44,6 +44,7 @@
 // collapse header and the transition are shared with the `/p/<token>` viewer;
 // the counts and the "persist the collapse flag on the card" write stay here.
 import { computed } from "vue";
+import { itemRows } from "@/utils/itemTree";
 import { useCheckListsStore } from "@/stores/checklist";
 import { useCheckListsItemStore } from "@/stores/checklist_item";
 
@@ -61,7 +62,9 @@ const checkList = computed(() => checkListStore.get(props.parentCheckList.id) ??
 // checked/added afterwards (both the editor label and the board-card separator
 // then stick at their mount-time value, e.g. 0 on a freshly-created card).
 const checkedItemCount = computed(() => checkListItemStore.getItemCount(checkList.value.id, true));
-const unCheckedItemCount = computed(() => checkListItemStore.getItemCount(checkList.value.id, false));
+// Exact as long as it matters: a board preview holds all open rows unless there are more
+// of them than the card shows.
+const openRowCount = computed(() => itemRows(checkListItemStore.getCheckListItems(checkList.value.id), false).length);
 
 const switchCollapseCheckedItems = () => {
   checkList.value.checked_items_collapsed = !checkList.value.checked_items_collapsed;

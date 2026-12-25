@@ -13,6 +13,8 @@
 // write (§8), so the delta upsert lands on the same id — never a duplicate.
 
 import { noopEditGuard, type EditGuard, type EditGuardField } from "@/utils/editGuard";
+import { countItems, isHeading } from "@/utils/itemTree";
+import { compareLabels } from "@/utils/labelRules";
 
 /** The store slices a delta folds into. Backed by live Pinia state in the app. */
 export interface DeltaTarget {
@@ -158,14 +160,14 @@ export function mergeDelta(
       if (guard.isRemoved?.("item", incoming.id)) continue;
       insertSortedItem(list, { ...incoming });
       if (target.itemCounts && !target.itemCounts.fullyLoaded[clId]) {
-        adjustItemCounts(target.itemCounts, clId, 1, incoming.state.checked ? 1 : 0);
+        adjustItemCounts(target.itemCounts, clId, undefined, incoming);
       }
       summary.touchedItemChecklistIds.add(clId);
       continue;
     }
     const merged = preserveItemFields(incoming, existing, guard, summary);
     if (target.itemCounts && !target.itemCounts.fullyLoaded[clId]) {
-      adjustItemCounts(target.itemCounts, clId, 0, stateDelta(existing, merged));
+      adjustItemCounts(target.itemCounts, clId, existing, merged);
     }
     list.splice(idx, 1, merged);
     summary.touchedItemChecklistIds.add(clId);
@@ -176,10 +178,14 @@ export function mergeDelta(
     const idx = target.labels.findIndex((l) => l.id === incoming.id);
     if (idx !== -1) target.labels.splice(idx, 1, incoming);
     else target.labels.push(incoming);
+    // The chips are copies of the label, and a changed level or a label that is shared
+    // now does not send the cards again.
+    for (const card of target.checkLists) {
+      const cIdx = card.labels?.findIndex((l) => l.id === incoming.id) ?? -1;
+      if (cIdx !== -1) card.labels!.splice(cIdx, 1, incoming);
+    }
   }
-  if (delta.labels?.length) {
-    target.labels.sort((a, b) => (b.sort_order ?? 0) - (a.sort_order ?? 0));
-  }
+  if (delta.labels?.length) target.labels.sort(compareLabels);
 
   // ── 4. Removals: checklist tombstones + revoked access (§7) ────────────────
   for (const id of [...(delta.checklist_tombstones ?? []), ...(delta.removed_checklist_ids ?? [])]) {
@@ -206,7 +212,7 @@ export function mergeDelta(
         list.splice(idx, 1);
         summary.touchedItemChecklistIds.add(clId);
         if (target.itemCounts && !target.itemCounts.fullyLoaded[clId]) {
-          adjustItemCounts(target.itemCounts, clId, -1, removed.state.checked ? -1 : 0);
+          adjustItemCounts(target.itemCounts, clId, removed, undefined);
         }
         break;
       }
@@ -214,6 +220,8 @@ export function mergeDelta(
   }
 
   // ── 6. Label tombstones ────────────────────────────────────────────────────
+  // Deleted labels and labels no longer shared with the user. The list can name labels
+  // this device never had (a declined invite), those change nothing.
   for (const id of delta.label_tombstones ?? []) {
     const sid = String(id);
     const idx = target.labels.findIndex((l) => l.id === sid);
@@ -275,7 +283,10 @@ function preserveChecklistFields(
   keep("name", incoming.name !== existing.name, () => (merged.name = existing.name));
   keep("text", incoming.text !== existing.text, () => (merged.text = existing.text));
   keep("color_id", incoming.color_id !== existing.color_id, () => (merged.color_id = existing.color_id));
-  keep("labels", labelIdsDiffer(existing.labels, incoming.labels), () => (merged.labels = existing.labels));
+  keep("labels", labelIdsDiffer(existing.labels, incoming.labels), () => {
+    merged.labels = existing.labels;
+    merged.private_label_ids = existing.private_label_ids;
+  });
   if (merged.position && existing.position) {
     keep(
       "position.index",
@@ -296,7 +307,7 @@ function preserveChecklistFields(
   return merged;
 }
 
-/** Item twin of `preserveChecklistFields` — protects `text` / `state.checked` / `position.*`. */
+/** Item twin of `preserveChecklistFields` — protects `text`, `kind`, `collapsed`, `state.checked`, `position.*`. */
 function preserveItemFields(
   incoming: CheckListItemType,
   existing: CheckListItemType,
@@ -318,6 +329,8 @@ function preserveItemFields(
     }
   };
   keep("text", incoming.text !== existing.text, () => (merged.text = existing.text));
+  keep("kind", incoming.kind !== existing.kind, () => (merged.kind = existing.kind));
+  keep("collapsed", incoming.collapsed !== existing.collapsed, () => (merged.collapsed = existing.collapsed));
   keep(
     "state.checked",
     incoming.state.checked !== existing.state.checked,
@@ -336,24 +349,47 @@ function preserveItemFields(
   return merged;
 }
 
-/** Net checked-count change when an item's state flips between two versions. */
-function stateDelta(before: CheckListItemType, after: CheckListItemType): number {
-  const b = before.state.checked ? 1 : 0;
-  const a = after.state.checked ? 1 : 0;
-  return a - b;
+/**
+ * The items of a card after reading all of them again: what the server has, except for
+ * fields the user is editing. Only for a card without queued writes.
+ */
+export function mergeAllItems(
+  existing: CheckListItemType[],
+  incoming: CheckListItemType[],
+  guard: EditGuard
+): CheckListItemType[] {
+  const byId = new Map(existing.map((item) => [item.id, item]));
+  const summary = { conflicts: [] as DeltaConflict[] } as DeltaSummary;
+  return incoming
+    .map((item) => {
+      const local = byId.get(item.id);
+      return local ? preserveItemFields(item, local, guard, summary) : item;
+    })
+    .sort(compareItems);
 }
 
-function adjustItemCounts(c: ItemCountMaps, clId: string, dTotal: number, dChecked: number): void {
+/** Shift the counts by what an item adds after the change minus before it (undefined =
+ *  not in the list). Headings never count. */
+function adjustItemCounts(
+  c: ItemCountMaps,
+  clId: string,
+  before: CheckListItemType | undefined,
+  after: CheckListItemType | undefined
+): void {
+  const total = (item?: CheckListItemType) => Number(!!item && !isHeading(item));
+  const checked = (item?: CheckListItemType) => Number(!!item && !isHeading(item) && item.state.checked);
+  const dTotal = total(after) - total(before);
+  const dChecked = checked(after) - checked(before);
   c.total[clId] = (c.total[clId] ?? 0) + dTotal;
   c.checked[clId] = (c.checked[clId] ?? 0) + dChecked;
   c.unchecked[clId] = (c.unchecked[clId] ?? 0) + (dTotal - dChecked);
 }
 
 function recountFromArray(c: ItemCountMaps, clId: string, list: CheckListItemType[]): void {
-  const checked = list.filter((i) => i.state.checked).length;
-  c.total[clId] = list.length;
-  c.checked[clId] = checked;
-  c.unchecked[clId] = list.length - checked;
+  const counts = countItems(list);
+  c.total[clId] = counts.total;
+  c.checked[clId] = counts.checked;
+  c.unchecked[clId] = counts.unchecked;
 }
 
 function dropItemCounts(c: ItemCountMaps, clId: string): void {

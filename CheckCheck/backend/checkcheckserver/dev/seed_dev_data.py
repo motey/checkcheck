@@ -4,7 +4,8 @@ Fills a local CheckCheck database with *diverse* checklists so a human can
 eyeball the UI against realistic content: long and short lists, every colour,
 every settings combination, items that are one word / a paragraph / multi-line /
 Markdown / emoji, lists shared out to other users, lists received from other
-users (including still-pending invites), a living group share, and public links.
+users (including still-pending invites), a living group share, a shared label with
+cards of two users, and public links.
 
 The main target account is the OIDC mock user ``admin`` — everything owned by
 "me" is owned by that account, and the shares/invites are wired so they show up
@@ -372,13 +373,14 @@ class Seeder:
         from checkcheckserver.model.checklist_collaborator import CheckListCollaborator, ShareStatus
         from checkcheckserver.model.checklist_position import CheckListPosition
 
-        self.session.add(CheckListCollaborator(
+        collaborator = CheckListCollaborator(
             checklist_id=cl_id,
             user_id=user_id,
-            permission=permission,
-            status=status,
-            via_group=None,
-        ))
+            direct_permission=permission,
+            direct_status=status,
+        )
+        collaborator.combine_sources()
+        self.session.add(collaborator)
         if status == ShareStatus.accepted and grid_index is not None:
             self.session.add(CheckListPosition(
                 checklist_id=cl_id, user_id=user_id, index=grid_index,
@@ -444,13 +446,47 @@ class Seeder:
         await self._commit()
         return ids
 
+    async def create_shared_label(self, admin, member, admin_index: float, member_index: float) -> None:
+        """A label of admin, shared with ``member`` at 'edit'. One card of each is in it,
+        so both see a card of the other through the label."""
+        from checkcheckserver.api.label_share_reconcile import label_access_change
+        from checkcheckserver.db.label_share import LabelShareCRUD
+        from checkcheckserver.model.checklist_collaborator import SharePermission
+        from checkcheckserver.model.label import Label
+        from checkcheckserver.model.checklist_label import CheckListLabel
+        from checkcheckserver.model.label_share import LabelShare, LabelShareStatus
+
+        labels = LabelShareCRUD(self.session)
+        label_id = det_uuid(self.seed, "shared_label")
+        self.session.add(Label(
+            id=label_id,
+            owner_id=admin.id,
+            display_name="Family",
+            color_id=self.rng.choice(COLOR_IDS),
+            sort_order=await labels.next_sort_order(admin.id),
+        ))
+        await self._commit()
+        async with label_access_change(self.session, label_id=label_id):
+            self.session.add(LabelShare(
+                label_id=label_id,
+                user_id=member.id,
+                permission=SharePermission.edit,
+                status=LabelShareStatus.accepted,
+                sort_order=await labels.next_sort_order(member.id),
+            ))
+        specs = _foreign_specs(self.rng, "shared_label", 2, 20)
+        for spec, owner, index in zip(specs, (admin, member), (admin_index, member_index)):
+            cl_id = await self._write_checklist(spec, owner.id, index)
+            async with label_access_change(self.session, checklist_ids=[cl_id]):
+                self.session.add(CheckListLabel(checklist_id=cl_id, label_id=label_id, user_id=owner.id))
+
     # -- idempotency --
     def _all_checklist_ids(self, profile: Profile) -> List[uuid.UUID]:
         """Every checklist id this (seed, profile) would produce — used by --wipe.
         Generated without RNG so it stays stable regardless of content sampling."""
         ids: List[uuid.UUID] = []
-        # owned: the guaranteed set has a fixed size (10) plus padding to profile.
-        owned_count = max(10, profile.owned_lists)
+        # owned: the guaranteed set has a fixed size (11) plus padding to profile.
+        owned_count = max(11, profile.owned_lists)
         for i in range(owned_count):
             ids.append(det_uuid(self.seed, "owned", i))
         for i in range(profile.shared_by_me):
@@ -459,6 +495,8 @@ class Seeder:
             ids.append(det_uuid(self.seed, "shared_with_me", i))
         for i in range(profile.group_shares):
             ids.append(det_uuid(self.seed, "group_share", i))
+        for i in range(2):
+            ids.append(det_uuid(self.seed, "shared_label", i))
         # public links reuse owned lists — no new checklists.
         return ids
 
@@ -480,6 +518,8 @@ class Seeder:
         from checkcheckserver.model.checklist_group_share import CheckListGroupShare
         from checkcheckserver.model.checklist_public_share import CheckListPublicShare
         from checkcheckserver.model.label import Label
+        from checkcheckserver.model.label_share import LabelGroupShare, LabelShare
+        from checkcheckserver.api.label_share_reconcile import label_access_change
 
         cl_ids = self._all_checklist_ids(profile)
         log.info(f"[seed] --wipe: removing {len(cl_ids)} previously-seeded checklists")
@@ -489,6 +529,15 @@ class Seeder:
         if config.db_backend == DbBackend.SQLITE:
             from sqlalchemy import text
             await self.session.exec(text("PRAGMA foreign_keys = ON;"))
+
+        # seeded admin labels (deterministic ids). Their shares go first, which also takes
+        # back the access they gave to cards that are not from this seed.
+        label_ids = [det_uuid(self.seed, "label", i) for i in range(len(content.LABEL_NAMES))]
+        label_ids.append(det_uuid(self.seed, "shared_label"))
+        for label_id in label_ids:
+            async with label_access_change(self.session, label_id=label_id):
+                for model in (LabelShare, LabelGroupShare):
+                    await self.session.exec(delete(model).where(col(model.label_id) == label_id))
 
         # item children keyed by item id -> gather item ids first
         item_ids_res = await self.session.exec(
@@ -503,8 +552,6 @@ class Seeder:
             await self.session.exec(delete(model).where(col(model.checklist_id).in_(cl_ids)))
         await self.session.exec(delete(CheckList).where(col(CheckList.id).in_(cl_ids)))
 
-        # seeded admin labels (deterministic ids)
-        label_ids = [det_uuid(self.seed, "label", i) for i in range(len(content.LABEL_NAMES))]
         await self.session.exec(delete(CheckListLabel).where(col(CheckListLabel.label_id).in_(label_ids)))
         await self.session.exec(delete(Label).where(col(Label.id).in_(label_ids)))
         await self._commit()
@@ -619,6 +666,13 @@ class Seeder:
             ))
             await self._commit()
         log.info(f"[seed] created {n_public} public links")
+
+        # 6. A shared label ------------------------------------------------------
+        member = secondary["user1"]
+        await self.create_shared_label(
+            admin, member, self._next_position_index(admin_pos), fpos(member.id)
+        )
+        log.info("[seed] created a label shared with user1, with a card of each")
 
 
 # ── Entry point ──────────────────────────────────────────────────────────────

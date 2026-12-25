@@ -1,0 +1,31 @@
+{
+  "about": "Shared by tests_headings.py and the frontend's itemTreeCases.spec.ts, so both implementations of the item list rules are held to the same results. Outline: '#H' is a heading, '#H<' a collapsed one, '-a' is stored with indentation 1, a trailing '*' means checked. All names in a card are different.",
+  "resolve": [
+    { "card": "A -a B", "levels": "0 1 0", "headings": ". . ." },
+    { "card": "-A -a", "levels": "0 1", "headings": ". ." },
+    { "card": "A -a #H -b -c d #I", "levels": "0 1 0 0 1 0 0", "headings": ". . H H H H I" },
+    { "card": "#H #I -a", "levels": "0 0 0", "headings": "H I I" }
+  ],
+  "remove": [
+    { "card": "A -a -b C", "remove": "A", "after": "a b C" },
+    { "card": "A #H -b -c", "remove": "H", "after": "A b -c" },
+    { "card": "#H -b -c", "remove": "H", "after": "-b -c" },
+    { "card": "A #H -b #I -c", "remove": "H", "after": "A b #I -c" },
+    { "card": "A #H b -c", "remove": "H b", "after": "A c" },
+    { "card": "A -a #H b", "remove": "A", "after": "a #H b" }
+  ],
+  "kind": [
+    { "card": "A B -b -c D -d", "convert": "B", "after": "A #B b c D -d" },
+    { "card": "A -b -c -d E", "convert": "c", "after": "A -b #c d E" },
+    { "card": "A -a B* C", "convert": "B", "after": "A -a #B C" },
+    { "card": "A -a #H< -b -c", "convert": "H", "after": "A -a H b -c" },
+    { "card": "A #H #I -b", "convert": "H", "after": "A H #I -b" }
+  ],
+  "sort": [
+    { "card": "c a #Z d -y -x b #B 10 9", "after": "a c #Z b d -x -y #B 9 10" },
+    { "card": "b #H -d -z a", "after": "b #H a d -z" }
+  ],
+  "duplicates": [
+    { "card": "#Milk milk #Eggs MILK* eggs", "after": "#Milk milk #Eggs eggs" }
+  ]
+}

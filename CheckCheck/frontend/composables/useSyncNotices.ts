@@ -2,10 +2,10 @@ import { createSharedComposable } from "@vueuse/core";
 import { onSyncNotice, type SyncNotice } from "@/utils/syncNotices";
 import { useOutbox } from "@/composables/useOutbox";
 import { useCheckListsStore } from "@/stores/checklist";
-import { useCheckListsItemStore } from "@/stores/checklist_item";
 import { isLocalFirstEnabled } from "@/utils/localFirst";
-import { applyDelta } from "@/utils/localSnapshot";
-import { isCardCopyKind, type OutboxEvent, type OutboxOp } from "@/utils/outbox";
+import { useCheckListsLabelStore } from "@/stores/label";
+import { applyDelta, hasItemsToReload, markItemsForReload, reloadCard } from "@/utils/localSnapshot";
+import { cardsToRereadAfter, isCardCopyKind, type OutboxEvent, type OutboxOp } from "@/utils/outbox";
 
 // ── Sync-notice UI (WI-11) ───────────────────────────────────────────────────
 //
@@ -100,9 +100,20 @@ export const useSyncNotices = createSharedComposable(() => {
     }
   }
 
+  /** Read the items of these cards again once the queue is empty. */
+  function reread(checkListIds: string[]): void {
+    if (isLocalFirstEnabled()) checkListIds.forEach(markItemsForReload);
+  }
+
   function handleOutboxEvent(e: OutboxEvent): void {
     if (e.type === "idle") {
       if (e.countsDirty) scheduleCountsRefresh();
+      // Not earlier: the server does not have all local changes before.
+      if (hasItemsToReload()) void applyDelta(pinia);
+      return;
+    }
+    if (e.type === "op-done") {
+      reread(cardsToRereadAfter(e.op));
       return;
     }
     if (e.type !== "op-dropped") return;
@@ -127,16 +138,19 @@ export const useSyncNotices = createSharedComposable(() => {
       if (isLocalFirstEnabled()) applyDelta(pinia).catch(() => {});
       // A dropped "move checked items" never moved anything on the server, but
       // the items already left the source card locally, and no delta will bring
-      // them back (they did not change). Re-read the source card's items.
-      const moveSource = op.kind === "move_checked" ? op.request.pathParams?.checklist_id : undefined;
-      if (moveSource) {
-        const itemStore = useCheckListsItemStore();
-        const reread = itemStore.checklistWasFullLoadedOnce[moveSource]
-          ? itemStore.refreshAllCheckListItems(moveSource)
-          : itemStore.fetchMultipleChecklistsItemsPreview([moveSource], null, true);
-        reread.catch(() => {});
-      }
+      // them back (they did not change).
+      reread(cardsToRereadAfter(op));
       if (!firstInWindow(key)) return;
+      if (op.kind === "delete" && status === 409) {
+        // The pull above brings the card back.
+        toast.add({
+          title: "The list was not removed",
+          description: "You see it through a shared label. That can only be changed on the label.",
+          icon: "i-lucide-ban",
+          color: "error",
+        });
+        return;
+      }
       if (isCardCopyKind(op.kind)) {
         toast.add({
           title: `“${name}” couldn’t be created`,
@@ -159,6 +173,8 @@ export const useSyncNotices = createSharedComposable(() => {
       });
     } else if (op.entityType === "item") {
       const clId = op.request.pathParams?.checklist_id;
+      // The change is still shown here, and no delta takes it back.
+      if (clId) reread([clId]);
       if (!firstInWindow(`dropped:item:${op.entityId}`)) return;
       toast.add({
         title: "An offline change couldn’t be applied",
@@ -166,9 +182,33 @@ export const useSyncNotices = createSharedComposable(() => {
         icon: "i-lucide-ban",
         color: "neutral",
       });
+    } else if (op.entityType === "label") {
+      droppedLabelOp(op, status);
     }
-    // label association drops (a card/label vanished) are benign — the card-level
-    // toast above already covers the meaningful case; stay quiet to avoid noise.
+  }
+
+  // A chip the server refused to add or to remove: a shared label whose share ended or was
+  // downgraded meanwhile, or a chip that belongs to the owner of the card.
+  function droppedLabelOp(op: OutboxOp, status: number | undefined): void {
+    const { checklist_id: clId, label_id: labelId } = op.request.pathParams ?? {};
+    if (!clId || !labelId) return;
+    // Read the names first, the pull below may take the label or the card away.
+    const label = useCheckListsLabelStore(pinia).getLabel(labelId)?.display_name;
+    const labelName = label ? `“${label}”` : "A label";
+    const card = `“${cardName(clId)}”`;
+    if (isLocalFirstEnabled()) void reloadCard(pinia, clId);
+    const adding = op.kind === "create";
+    // Removing a label from a card that is gone needs no message.
+    if (!adding && status !== 403) return;
+    if (!firstInWindow(`dropped:label:${op.entityId}`)) return;
+    toast.add({
+      title: `${labelName} couldn’t be ${adding ? "added to" : "removed from"} ${card}`,
+      description: adding
+        ? "The label or the card may no longer be shared with you, or you may not add cards to this label."
+        : "Only the owner of the card can remove it from a shared label.",
+      icon: "i-lucide-ban",
+      color: "error",
+    });
   }
 
   onSyncNotice(handleNotice);

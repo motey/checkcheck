@@ -11,20 +11,39 @@ import uuid
 from uuid import UUID
 
 
-from checkcheckserver.config import Config
+from sqlalchemy import text
+
+from checkcheckserver.config import Config, DbBackend
 from checkcheckserver.log import get_logger
 from checkcheckserver.model.checklist_collaborator import (
     CheckListCollaborator,
     CheckListCollaboratorCreate,
+    SharePermission,
     ShareStatus,
 )
 from checkcheckserver.model.checklist import CheckList
+from checkcheckserver.model.checklist_position import CheckListPosition
 from checkcheckserver.db._base_crud import create_crud_base
 from checkcheckserver.api.paginator import QueryParamsInterface
 
 
 log = get_logger()
 config = Config()
+
+# Where access to a card can come from, see CheckListCollaborator.
+AccessSource = Literal["direct", "label"]
+
+
+async def lock_access_changes(session: AsyncSession) -> None:
+    """Let only one transaction at a time change who has access to cards, until it
+    commits. Access is computed from several tables, so two changes at once could each
+    miss the other and leave access behind that nobody granted. Take it before the
+    first write: every write also locks the global `sync_seq` row, in that order.
+    SQLite is for development only and has no such lock."""
+    if config.db_backend == DbBackend.POSTGRES:
+        await session.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext('checkcheck_access'))")
+        )
 
 
 class CheckListCollaboratorCRUD(
@@ -86,44 +105,105 @@ class CheckListCollaboratorCRUD(
         results = await self.session.exec(statement=query)
         return {checklist_id: permission for checklist_id, permission in results.all()}
 
-    async def upsert(
+    async def create(
+        self, obj: CheckListCollaboratorCreate, **kwargs
+    ) -> CheckListCollaborator:
+        """Create a row from a direct share (also used by the data provisioning)."""
+        row = CheckListCollaborator(
+            checklist_id=obj.checklist_id,
+            user_id=obj.user_id,
+            direct_permission=obj.permission,
+            direct_status=obj.status,
+            via_group=obj.via_group,
+        )
+        row.combine_sources()
+        return await super().create(row, **kwargs)
+
+    async def _write_sources(
+        self, checklist_id: uuid.UUID, user_id: uuid.UUID, **sources
+    ) -> Optional[CheckListCollaborator]:
+        """Change some source columns and recompute the access that counts. Creates
+        the row if needed, deletes it (and returns None) when no source is left. The
+        board position goes in the same transaction as the access: later, it could be
+        the one that a new grant has just found or created."""
+        # Lock and re-read the row: the result depends on all sources, so two
+        # requests changing one each must not work on stale values of the other.
+        await lock_access_changes(self.session)
+        query = (
+            select(CheckListCollaborator)
+            .where(
+                CheckListCollaborator.checklist_id == checklist_id,
+                CheckListCollaborator.user_id == user_id,
+            )
+            .execution_options(populate_existing=True)
+        )
+        existing = (await self.session.exec(query)).one_or_none()
+        row = existing or CheckListCollaborator(
+            checklist_id=checklist_id, user_id=user_id
+        )
+        for name, value in sources.items():
+            setattr(row, name, value)
+        has_source = row.combine_sources()
+        if not has_source or row.status != ShareStatus.accepted:
+            await self.session.exec(
+                delete(CheckListPosition).where(
+                    CheckListPosition.checklist_id == checklist_id,
+                    CheckListPosition.user_id == user_id,
+                )
+            )
+        if not has_source:
+            if existing is not None:
+                await self.session.delete(existing)
+            await self.session.commit()
+            return None
+        self.session.add(row)
+        await self.session.commit()
+        await self.session.refresh(row)
+        return row
+
+    async def set_direct_share(
         self,
         checklist_id: uuid.UUID,
         user_id: uuid.UUID,
-        permission,
+        permission: SharePermission,
         status: ShareStatus = ShareStatus.accepted,
         via_group: Optional[str] = None,
     ) -> CheckListCollaborator:
-        """Create the collaborator or, if it already exists, update its permission
-        and status.
+        """Create or replace the direct share. Access through a label is kept.
 
-        ``status`` defaults to ``accepted`` so every existing caller (instant-add
-        sharing, public-link join, ownership-transfer demotion) keeps granting
-        access immediately. The invite flow passes ``pending`` explicitly to arm an
-        unaccepted invite (and to re-arm a previously ``declined``/``pending`` row).
+        ``status`` defaults to ``accepted``: instant-add sharing, joining through a
+        public link and the demotion after an ownership transfer grant access
+        immediately. The invite flow passes ``pending`` (also to re-arm a
+        ``declined`` or ``pending`` invite).
 
-        ``via_group`` is the living-group-share provenance marker: an explicit
-        individual share leaves it ``None`` (and an explicit re-share of a user who
-        currently has group-derived access resets it to ``None`` — explicit wins);
-        the group-share reconciler passes the contributing group name so it can
-        later recompute or remove the row."""
-        existing = await self.get_one(checklist_id=checklist_id, user_id=user_id)
-        if existing is not None:
-            existing.permission = permission
-            existing.status = status
-            existing.via_group = via_group
-            self.session.add(existing)
-            await self.session.commit()
-            await self.session.refresh(existing)
-            return existing
-        return await self.create(
-            CheckListCollaboratorCreate(
-                checklist_id=checklist_id,
-                user_id=user_id,
-                permission=permission,
-                status=status,
-                via_group=via_group,
-            )
+        ``via_group`` is the living-group-share provenance marker: an individual
+        share leaves it ``None`` (and re-sharing with a user who has group-derived
+        access resets it to ``None``, explicit wins); the group-share reconciler
+        passes the contributing group name so it can later recompute or remove it."""
+        return await self._write_sources(
+            checklist_id,
+            user_id,
+            direct_permission=permission,
+            direct_status=status,
+            via_group=via_group,
+        )
+
+    async def remove_source(
+        self,
+        checklist_id: uuid.UUID,
+        user_id: uuid.UUID,
+        source: AccessSource,
+    ) -> Optional[CheckListCollaborator]:
+        """Take away the direct share or the label access, and the board position if
+        that was the last access. Returns the row if the other source keeps it alive,
+        None if it is gone."""
+        columns = (
+            ("direct_permission", "direct_status", "via_group")
+            if source == "direct"
+            else ("label_permission", "via_label_id")
+        )
+        return await self._write_sources(
+            checklist_id, user_id, **dict.fromkeys(columns)
         )
 
     async def list_group_derived_for_user(
@@ -140,22 +220,14 @@ class CheckListCollaboratorCRUD(
         results = await self.session.exec(statement=query)
         return results.all()
 
-    async def set_status(
+    async def answer_invite(
         self,
         checklist_id: uuid.UUID,
         user_id: uuid.UUID,
         status: ShareStatus,
     ) -> Optional[CheckListCollaborator]:
-        """Flip an existing collaborator row's status (accept / decline an invite).
-        Returns None if no such row exists."""
-        existing = await self.get_one(checklist_id=checklist_id, user_id=user_id)
-        if existing is None:
-            return None
-        existing.status = status
-        self.session.add(existing)
-        await self.session.commit()
-        await self.session.refresh(existing)
-        return existing
+        """Accept or decline an existing direct invite."""
+        return await self._write_sources(checklist_id, user_id, direct_status=status)
 
     async def list_pending_for_user(
         self,
@@ -169,7 +241,7 @@ class CheckListCollaboratorCRUD(
             .join(CheckList, CheckList.id == CheckListCollaborator.checklist_id)
             .where(
                 CheckListCollaborator.user_id == user_id,
-                CheckListCollaborator.status == ShareStatus.pending.value,
+                CheckListCollaborator.direct_status == ShareStatus.pending.value,
                 # A pending invite to a tombstoned card (WI-2) — its owner deleted
                 # it before the invitee acted — must drop out of the inbox. The
                 # collaborator row is left in place by the parent tombstone, so
@@ -188,6 +260,8 @@ class CheckListCollaboratorCRUD(
         checklist_id: UUID,
         user_id: Optional[UUID] = None,
     ):
+        """Delete the whole row, whatever the access comes from. To end a single
+        share use ``remove_source``."""
         del_statement = delete(CheckListCollaborator).where(
             CheckListCollaborator.checklist_id == checklist_id
         )

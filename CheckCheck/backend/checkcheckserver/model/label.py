@@ -76,6 +76,19 @@ class LabelReadAPI(LabelUpdate, table=False):
     owner_id: uuid.UUID
     updated_at: datetime
     color: Optional[ChecklistColorScheme]
+    # Per caller, no columns. See LabelShareCRUD.scope_labels_to_user.
+    my_permission: Literal["owner", "view", "check", "edit"] = Field(
+        default="owner",
+        description="'owner' for an own label, otherwise the level it is shared with the caller at.",
+    )
+    is_shared: bool = Field(
+        default=False,
+        description="True when at least one other user has accepted the label.",
+    )
+    owner_name: Optional[str] = Field(
+        default=None,
+        description="Name of the owner, for labels of others. Always set in label lists, may be missing on the labels of a card.",
+    )
 
 
 class Label(LabelUpdate, TimestampedModel, SoftDeleteMixin, table=True):

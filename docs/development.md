@@ -9,7 +9,7 @@ before you start working in that area.
 
 CheckCheck is a collaborative, self-hostable checklist app. It ships as a single
 container: a Nuxt web UI backed by a FastAPI REST API. Make lists, check things
-off, organise with labels, and share individual cards with other people. It is
+off, organise with labels, and share single cards or whole labels. It is
 local-first, so the app keeps working offline and syncs back up when the
 connection returns, and it installs as a PWA. The root [README.md](../README.md)
 has the user-facing pitch and the Docker quickstart.
@@ -96,7 +96,8 @@ Both backend scripts take `--seed-data`, which fills the database with a diverse
 generated board before the server boots: long and short lists, every colour,
 every settings combination, items that are one word / a paragraph / multi-line /
 Markdown / emoji, lists you have shared out, lists shared *to* you (including a
-still-pending invite), a living group share, and public links. Everything "you"
+still-pending invite), a living group share, a label shared with `user1` that holds
+a card of each of you, and public links. Everything "you"
 own is owned by the OIDC mock user **`admin`**, so log in as `admin` to see it.
 
 ```bash

@@ -159,10 +159,12 @@ Both checklists and labels have a `color_id` field that references a color schem
 
 ## Label system
 
-Labels are global (not per-checklist). The relationship is many-to-many: a checklist can have multiple labels, a label can be on multiple checklists.
+Labels belong to a user, not to a checklist. The relationship is many-to-many: a checklist can have multiple labels, a label can be on multiple checklists. A label can be shared with other users and groups. A card is in a shared label when the owner of the card attached it; a chip attached by anybody else is private.
 
-- `useCheckListsLabelStore` holds the global label list
-- `CheckListType.labels: LabelType[]` contains the labels attached to a specific checklist (embedded in the checklist object, not fetched separately)
+- `useCheckListsLabelStore` holds the user's labels: own ones and accepted shared ones (`my_permission`, `is_shared`, `owner_name`)
+- `CheckListType.labels: LabelType[]` contains the labels the user sees on a specific checklist (embedded in the checklist object, not fetched separately), `private_label_ids` those of them that nobody else sees
+- `utils/labelRules.ts` is the one place for the client side rules: who may attach or remove which label, what is private, what a copy keeps. The server decides, the client only mirrors it
+- `stores/labelShare.ts` holds whom a label is shared with, `stores/invite.ts` the pending label invites
 - `label.color_id` references a `ChecklistColorScheme` — use `colorStore.colors.find(c => c.id === label.color_id)` to resolve it
 - Label color is rendered as an inline style on the dot/pill; there are no injected CSS classes
 
@@ -209,9 +211,3 @@ const [listRef, items] = useDragAndDrop([...sourceArray], {
 ```
 
 `listRef` binds to the container element via `ref`. `items` is the reactive list used in `v-for`. If the source array changes externally (e.g. item deleted from store), sync it back: `watch(sourceArray, val => { items.value = [...val] }, { deep: true })`.
-
-**Note:** label reordering drag-drop is wired up visually but `onDragend` does not yet persist order to the backend (the store action is a TODO).
-
-## Known incomplete areas
-
-- **Label sort order:** drag-drop in `LabelManager/index.vue` moves items visually but does not call the backend. The `reorderChecklistItems` call is commented out pending a `reorderLabels` store action.

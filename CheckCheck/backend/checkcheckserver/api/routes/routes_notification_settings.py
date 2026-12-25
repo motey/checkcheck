@@ -816,8 +816,8 @@ async def send_test_push(
 # Wording for the notification type on the confirmation page. Falls back to the
 # raw type name for anything a later release adds without touching this.
 _TYPE_WORDING = {
-    "card_shared": "cards being shared with you",
-    "card_invited": "invitations to cards",
+    "card_shared": "labels and cards being shared with you",
+    "card_invited": "invitations to labels and cards",
     "public_link_opened": "your public links being opened",
     "reminder_due": "reminders you set on cards",
 }

@@ -1,16 +1,22 @@
-// ── Subitems (issue #48) ─────────────────────────────────────────────────────
+// ── Item list rules: subitems (issue #48) and sections (issue #45) ───────────
 //
-// A card is ONE flat list ordered by `(position.index, id)`. `indentation` 1 marks
-// a subitem, which belongs to the nearest level 0 item above it. The first item of
-// a card has nothing above it, so it always counts as level 0, whatever is stored.
-// There is no parent id anywhere, so positions, the fractional index and sync keep
+// A card is ONE flat list ordered by `(position.index, id)`. There is no parent id
+// and no section id anywhere, so positions, the fractional index and sync keep
 // working on the flat list.
+//
+// - `kind` "heading" marks a heading. Its section is everything below it up to the
+//   next heading; items above the first heading form the unnamed section.
+// - `indentation` 1 marks a subitem, which belongs to the nearest level 0 item above
+//   it in the same section. A heading is always level 0 and never has subitems.
+// - The first item of a section has nothing above it to belong to, so it always
+//   counts as level 0, whatever is stored.
 //
 // This module is the one place that knows those rules: who belongs to whom, which
 // rows a list shows, and which position writes an action needs. It is pure (no
 // store, no Vue), so the authed card and the public link viewer share it and it is
-// unit-testable. The level and parent rules are an exact twin of the backend's
+// unit-testable. The rules are an exact twin of the backend's
 // `checkcheckserver/item_tree.py`; change one side only together with the other.
+// Both are tested against `backend/tests/item_tree_cases.json`.
 //
 // Every function takes ALL items of the card (or all that are loaded), not just the
 // ones a list shows: with "separate checked items" on, a subitem and its item can be
@@ -20,17 +26,27 @@ import { fractionalIndexBetween, fractionalIndicesBetween } from "@/utils/outbox
 
 export interface TreeItem {
   id: string;
+  /** Missing on rows cached before headings existed: those are items. */
+  kind?: string | null;
+  collapsed?: boolean | null;
   position: { index: number; indentation?: number | null };
   state: { checked: boolean };
 }
 
+export function isHeading(item: { kind?: string | null }): boolean {
+  return item.kind === "heading";
+}
+
 export type ItemLevel = 0 | 1;
+export type ItemKind = "item" | "heading";
 
 export interface ItemNode<T> {
   item: T;
   level: ItemLevel;
   /** The item a subitem belongs to; null for a level 0 item. */
   parent: T | null;
+  /** The heading of its section; null in the unnamed one. A heading has itself. */
+  heading: T | null;
 }
 
 /** One position write; omitted fields stay as they are. */
@@ -45,12 +61,18 @@ export function buildItemTree<T extends TreeItem>(items: readonly T[]): ItemNode
     .slice()
     .sort((a, b) => a.position.index - b.position.index || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   let current: T | null = null;
+  let heading: T | null = null;
   return sorted.map((item) => {
+    if (isHeading(item)) {
+      heading = item;
+      current = null;
+      return { item, level: 0, parent: null, heading };
+    }
     if (!current || !item.position.indentation) {
       current = item;
-      return { item, level: 0, parent: null };
+      return { item, level: 0, parent: null, heading };
     }
-    return { item, level: 1, parent: current };
+    return { item, level: 1, parent: current, heading };
   });
 }
 
@@ -61,6 +83,47 @@ export function itemGroup<T extends TreeItem>(items: readonly T[], id: string): 
     .map((n) => n.item);
 }
 
+/** The items of a section, without its heading. Empty if there is no such heading. */
+export function sectionItems<T extends TreeItem>(items: readonly T[], headingId: string): T[] {
+  return buildItemTree(items)
+    .filter((n) => n.heading?.id === headingId && !isHeading(n.item))
+    .map((n) => n.item);
+}
+
+/** The heading of the section a position (default: the end of the list) falls into. */
+export function headingAt<T extends TreeItem>(items: readonly T[], index = Infinity): T | null {
+  return (
+    buildItemTree(items)
+      .filter((n) => isHeading(n.item) && n.item.position.index < index)
+      .at(-1)?.item ?? null
+  );
+}
+
+/** The item counts of a complete list. Headings never count. */
+export function countItems(items: readonly TreeItem[]): { total: number; checked: number; unchecked: number } {
+  const real = items.filter((it) => !isHeading(it));
+  const checked = real.filter((it) => it.state.checked).length;
+  return { total: real.length, checked, unchecked: real.length - checked };
+}
+
+export interface SectionCounts {
+  total: number;
+  checked: number;
+}
+
+/** Item counts of every section that has a heading, by heading id. */
+export function sectionCounts<T extends TreeItem>(items: readonly T[]): Record<string, SectionCounts> {
+  const counts: Record<string, SectionCounts> = {};
+  for (const { item, heading } of buildItemTree(items)) {
+    if (!heading) continue;
+    const count = (counts[heading.id] ??= { total: 0, checked: 0 });
+    if (isHeading(item)) continue;
+    count.total++;
+    if (item.state.checked) count.checked++;
+  }
+  return counts;
+}
+
 // ── What a list shows ────────────────────────────────────────────────────────
 
 export interface ItemRow<T> {
@@ -69,29 +132,65 @@ export interface ItemRow<T> {
   /** Set on the first shown subitem of an item that is NOT in this list: its text
    *  is shown as a dimmed line above, so the subitem keeps its context. */
   contextParent: T | null;
+  /** Checked list only: set on the first row of each section that has a heading,
+   *  which is shown as a small title above it. */
+  sectionTitle: T | null;
   /** Whether "Indent" has something to attach the item to. */
   canIndent: boolean;
 }
 
 /**
- * The rows of a list: all items, or only the checked / unchecked ones, at most
- * `limit` of them.
+ * The rows of a list: everything, or only the checked / unchecked items, at most
+ * `limit` rows. Headings are rows of the open list and of the full list; the checked
+ * list has section titles instead. A collapsed section hides its items, except in
+ * the checked list. A heading whose items fall behind the limit is left out.
  */
 export function itemRows<T extends TreeItem>(
   items: readonly T[],
   checked: boolean | null = null,
   limit: number | null = null
 ): ItemRow<T>[] {
-  let shown = buildItemTree(items).filter((n) => checked === null || n.item.state.checked === checked);
-  if (limit !== null) shown = shown.slice(0, limit);
+  const all = buildItemTree(items).filter((n) =>
+    checked === true
+      ? n.item.state.checked && !isHeading(n.item)
+      : isHeading(n.item) || (!n.heading?.collapsed && (checked === null || !n.item.state.checked))
+  );
+  const shown = limit === null ? all : all.slice(0, limit);
+  if (shown.length && isHeading(shown.at(-1)!.item) && all[shown.length] && !isHeading(all[shown.length]!.item)) {
+    shown.pop();
+  }
   const shownIds = new Set(shown.map((n) => n.item.id));
   return shown.map((n, i) => ({
     item: n.item,
     level: n.level,
     contextParent:
       n.parent && !shownIds.has(n.parent.id) && shown[i - 1]?.parent?.id !== n.parent.id ? n.parent : null,
-    canIndent: n.level === 0 && i > 0,
+    sectionTitle: checked === true && n.heading !== (shown[i - 1]?.heading ?? null) ? n.heading : null,
+    canIndent:
+      n.level === 0 &&
+      i > 0 &&
+      !isHeading(n.item) &&
+      !isHeading(shown[i - 1]!.item) &&
+      n.heading === shown[i - 1]!.heading,
   }));
+}
+
+/**
+ * How many more items a cut off list has ("+ N items"). Items in a shown collapsed
+ * section are not among them, its heading already says how many there are.
+ */
+export function hiddenItemCount<T extends TreeItem>(
+  rows: readonly ItemRow<T>[],
+  total: number,
+  counts: Record<string, SectionCounts>,
+  checked: boolean | null = null
+): number {
+  let hidden = total;
+  for (const { item } of rows) {
+    if (!isHeading(item)) hidden--;
+    else if (item.collapsed) hidden -= (counts[item.id]?.total ?? 0) - (checked === false ? counts[item.id]?.checked ?? 0 : 0);
+  }
+  return hidden;
 }
 
 // ── Which writes an action needs ─────────────────────────────────────────────
@@ -100,6 +199,13 @@ export function itemRows<T extends TreeItem>(
 function groupEnd<T extends TreeItem>(nodes: readonly ItemNode<T>[], at: number): number {
   let end = at + 1;
   while (nodes[end]?.level === 1) end++;
+  return end;
+}
+
+/** End (exclusive) of the section that the node at `at` belongs to. */
+function sectionEnd<T extends TreeItem>(nodes: readonly ItemNode<T>[], at: number): number {
+  let end = at + 1;
+  while (nodes[end] && !isHeading(nodes[end]!.item)) end++;
   return end;
 }
 
@@ -129,8 +235,9 @@ function writesFor<T extends TreeItem>(
     const write: PositionWrite = { id: item.id };
     if (orderChanged && movedIds.has(item.id)) write.index = indices[i - start]!;
     const stored: ItemLevel = item.position.indentation ? 1 : 0;
-    const effective = i === 0 ? 0 : stored;
-    if ((movedIds.has(item.id) ? stored : effective) !== level) write.indentation = level;
+    // The first item of a section counts as level 0 whatever is stored.
+    const effective = i === 0 || isHeading(wanted[i - 1]!.item) ? 0 : stored;
+    if (!isHeading(item) && (movedIds.has(item.id) ? stored : effective) !== level) write.indentation = level;
     if (write.index !== undefined || write.indentation !== undefined) writes.push(write);
   });
   return writes;
@@ -151,7 +258,11 @@ function withBlockAt<T extends TreeItem>(
  *
  * A subitem moves alone and belongs to whatever is above its new place; at the very
  * top it becomes a normal item. An item takes its subitems along, and never splits
- * another group: dropped inside one, it lands after it.
+ * another group: dropped inside one, it lands after it. Dropped right below a heading,
+ * collapsed or not, it becomes the first item of that section.
+ *
+ * A heading takes its whole section along and only lands between two sections: after
+ * the one it was dropped into, and never above the unnamed one.
  */
 export function planDrop<T extends TreeItem>(
   items: readonly T[],
@@ -161,7 +272,7 @@ export function planDrop<T extends TreeItem>(
   const nodes = buildItemTree(items);
   const moved = nodes.find((n) => n.item.id === movedId);
   if (!moved) return [];
-  const block = nodes.filter((n) => n === moved || n.parent?.id === movedId);
+  const block = nodes.filter((n) => n === moved || n.parent?.id === movedId || n.heading?.id === movedId);
   const blockIds = new Set(block.map((n) => n.item.id));
   const rest = nodes.filter((n) => !blockIds.has(n.item.id));
   const shown = shownOrder.filter((id) => id === movedId || !blockIds.has(id));
@@ -169,13 +280,18 @@ export function planDrop<T extends TreeItem>(
   const positionOf = (id: string | undefined) => (id ? rest.findIndex((n) => n.item.id === id) : -1);
 
   const above = positionOf(shown[slot - 1]);
+  if (isHeading(moved.item)) {
+    // From -1 (dropped at the top) this ends behind the unnamed section.
+    return writesFor(nodes, withBlockAt(rest, block, sectionEnd(rest, above)), blockIds);
+  }
+  const asItem = block.map((n) => (n === moved ? { ...n, level: 0 as const } : n));
   if (above !== -1) {
     const at = moved.level === 1 ? above + 1 : groupEnd(rest, above);
-    return writesFor(nodes, withBlockAt(rest, block, at), blockIds);
+    const first = isHeading(rest[above]!.item);
+    return writesFor(nodes, withBlockAt(rest, first ? asItem : block, at), blockIds);
   }
   const below = positionOf(shown[slot + 1]);
   if (below === -1) return [];
-  const asItem = block.map((n) => (n === moved ? { ...n, level: 0 as const } : n));
   return writesFor(nodes, withBlockAt(rest, asItem, groupStart(rest, below)), blockIds);
 }
 
@@ -192,12 +308,12 @@ export function planIndent<T extends TreeItem>(
   const nodes = buildItemTree(items);
   const at = nodes.findIndex((n) => n.item.id === id);
   const aboveId = shownIds[shownIds.indexOf(id) - 1];
-  if (at < 1 || nodes[at]!.level === 1 || !aboveId) return [];
+  if (at < 1 || nodes[at]!.level === 1 || isHeading(nodes[at]!.item) || !aboveId) return [];
   const block = nodes.slice(at, groupEnd(nodes, at));
   const blockIds = new Set(block.map((n) => n.item.id));
   const rest = nodes.filter((n) => !blockIds.has(n.item.id));
   const above = rest.findIndex((n) => n.item.id === aboveId);
-  if (above === -1) return [];
+  if (above === -1 || isHeading(rest[above]!.item) || rest[above]!.heading !== nodes[at]!.heading) return [];
   const indented = block.map((n) => ({ item: n.item, level: 1 as const }));
   return writesFor(nodes, withBlockAt(rest, indented, groupEnd(rest, above)), blockIds);
 }
@@ -208,14 +324,42 @@ export function planOutdent<T extends TreeItem>(items: readonly T[], id: string)
   return node?.level === 1 ? [{ id, indentation: 0 }] : [];
 }
 
-/** The writes for subitems whose item is about to go: they become normal items. */
+/**
+ * The writes that keep the levels right when `removedIds` go: subitems of a removed
+ * item become normal items, and an item that only counts as level 0 because it is
+ * first in its section must not become a subitem when the heading above it goes.
+ */
 export function planOrphans<T extends TreeItem>(
   items: readonly T[],
   removedIds: ReadonlySet<string>
 ): PositionWrite[] {
-  return buildItemTree(items)
-    .filter((n) => n.parent && removedIds.has(n.parent.id) && !removedIds.has(n.item.id))
+  const rest = buildItemTree(items).filter((n) => !removedIds.has(n.item.id));
+  return rest
+    .filter((n, i) => {
+      if (n.parent) return removedIds.has(n.parent.id);
+      const first = i === 0 || isHeading(rest[i - 1]!.item);
+      return !isHeading(n.item) && !!n.item.position.indentation && !first;
+    })
     .map((n) => ({ id: n.item.id, indentation: 0 }));
+}
+
+/**
+ * The writes, besides `kind`, that turning an item into a heading or back needs. A new
+ * heading ends the group it is in, and the subitems below it become normal items. A
+ * new item must not adopt the first item of its old section.
+ */
+export function planSetKind<T extends TreeItem>(items: readonly T[], id: string, kind: ItemKind): PositionWrite[] {
+  const nodes = buildItemTree(items);
+  const at = nodes.findIndex((n) => n.item.id === id);
+  if (at === -1 || isHeading(nodes[at]!.item) === (kind === "heading")) return [];
+  const next = nodes[at + 1];
+  const changed = [nodes[at]!];
+  if (kind === "heading") {
+    for (let i = at + 1; nodes[i]?.level === 1; i++) changed.push(nodes[i]!);
+  } else if (next && !isHeading(next.item)) {
+    changed.push(next);
+  }
+  return changed.filter((n) => n.item.position.indentation).map((n) => ({ id: n.item.id, indentation: 0 }));
 }
 
 /**
@@ -254,4 +398,41 @@ export function planAddAfter<T extends TreeItem>(
     index: fractionalIndexBetween(nodes[at]!.item.position.index, next?.item.position.index ?? null),
     indentation: nodes[at]!.level === 1 || next?.level === 1 ? 1 : 0,
   };
+}
+
+/**
+ * Where a new item goes that is added to a heading: first in its section. `writes`
+ * keeps the item that was first until now from becoming its subitem.
+ */
+export function planAddFirst<T extends TreeItem>(
+  items: readonly T[],
+  headingId: string
+): { position: { index: number; indentation: ItemLevel }; writes: PositionWrite[] } | null {
+  const nodes = buildItemTree(items);
+  const at = nodes.findIndex((n) => n.item.id === headingId);
+  if (at === -1) return null;
+  const next = nodes[at + 1]?.item;
+  return {
+    position: {
+      index: fractionalIndexBetween(nodes[at]!.item.position.index, next?.position.index ?? null),
+      indentation: 0,
+    },
+    writes: next && !isHeading(next) && next.position.indentation ? [{ id: next.id, indentation: 0 }] : [],
+  };
+}
+
+/** The items as text shows them: per section, open items before checked ones if the
+ *  card separates them. */
+export function itemsInTextOrder<T extends TreeItem>(items: readonly T[], separated: boolean): T[] {
+  const nodes = buildItemTree(items);
+  if (!separated) return nodes.map((n) => n.item);
+  const sections: ItemNode<T>[][] = [[]];
+  for (const node of nodes) {
+    if (isHeading(node.item)) sections.push([]);
+    sections.at(-1)!.push(node);
+  }
+  return sections.flatMap((section) => [
+    ...section.filter((n) => !n.item.state.checked).map((n) => n.item),
+    ...section.filter((n) => n.item.state.checked).map((n) => n.item),
+  ]);
 }

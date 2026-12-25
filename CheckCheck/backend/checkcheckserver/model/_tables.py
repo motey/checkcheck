@@ -8,6 +8,7 @@ from checkcheckserver.model.sync_notifications import SyncNotification
 from checkcheckserver.model.checklist import CheckList
 from checkcheckserver.model.checklist_collaborator import CheckListCollaborator
 from checkcheckserver.model.checklist_group_share import CheckListGroupShare
+from checkcheckserver.model.label_share import LabelGroupShare, LabelShare
 from checkcheckserver.model.checklist_public_share import CheckListPublicShare
 from checkcheckserver.model.notification import Notification
 from checkcheckserver.model.notification_outbox import NotificationOutbox

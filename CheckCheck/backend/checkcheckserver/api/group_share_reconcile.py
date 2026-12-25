@@ -20,6 +20,9 @@ explicit individual share (authoritative — never touched here); a group name =
 a row this reconciler owns. **Explicit wins**: a member holding an explicit row
 is left exactly as the owner set it (no group upgrade or downgrade).
 
+Only the direct part of a row (``direct_*``, ``via_group``) is read and written
+here. Access through a shared label is a separate source and stays untouched.
+
 The per-recipient mechanics (invite gate, grid position, notifications, the
 hard-delete seq-advance) are reused from ``api/share_ops.py`` so group access
 behaves identically to individual sharing. See
@@ -34,6 +37,7 @@ from checkcheckserver.api.access import permission_at_least
 from checkcheckserver.model.checklist import CheckList
 from checkcheckserver.model.checklist_collaborator import SharePermission, ShareStatus
 from checkcheckserver.model.checklist_group_share import CheckListGroupShare
+from checkcheckserver.model.label_share import LabelGroupShare
 from checkcheckserver.db.user import User, UserCRUD
 from checkcheckserver.db.checklist import CheckListCRUD
 from checkcheckserver.db.checklist_collaborator import CheckListCollaboratorCRUD
@@ -56,11 +60,11 @@ def _max_permission(perms: Sequence[SharePermission]) -> Optional[SharePermissio
     return best
 
 
-def _effective_group_level(
+def effective_group_level(
     user: User,
-    shares_on_checklist: Sequence[CheckListGroupShare],
+    shares_on_checklist: Sequence[CheckListGroupShare | LabelGroupShare],
 ) -> Optional[SharePermission]:
-    """The level a user would get purely from group shares on one checklist: the
+    """The level a user would get purely from group shares on one card or label: the
     max over every share whose group is in the user's current OIDC groups. None if
     no group share applies to them."""
     user_groups = set(user.oidc_groups or [])
@@ -70,9 +74,9 @@ def _effective_group_level(
     return _max_permission([s.permission for s in matching])
 
 
-def _contributing_group(
+def contributing_group(
     user: User,
-    shares_on_checklist: Sequence[CheckListGroupShare],
+    shares_on_checklist: Sequence[CheckListGroupShare | LabelGroupShare],
     level: SharePermission,
 ) -> Optional[str]:
     """A group in the user's set whose share grants exactly ``level`` — stored on
@@ -131,11 +135,15 @@ async def _reconcile_pair(
     existing = await checklist_collaborator_crud.get_one(
         checklist_id=checklist.id, user_id=user.id
     )
+    # A row without a direct part is access through a label only. For the group
+    # share that is the same as no row.
+    if existing is not None and existing.direct_status is None:
+        existing = None
     # Explicit individual shares are authoritative — leave them exactly as set.
     if existing is not None and existing.via_group is None:
         return "unchanged"
 
-    level = _effective_group_level(user, shares_on_checklist)
+    level = effective_group_level(user, shares_on_checklist)
 
     if level is None:
         # No group grants this user access any more. Remove a stale group-derived
@@ -155,10 +163,12 @@ async def _reconcile_pair(
 
     # A group grants access at `level`. Group-derived rows track the level exactly
     # (up or down); only an explicit row would be left alone (handled above).
-    if existing is not None and existing.permission == level:
+    if existing is not None and existing.direct_permission == level:
         return "unchanged"
 
-    already_accepted = existing is not None and existing.status == ShareStatus.accepted
+    already_accepted = (
+        existing is not None and existing.direct_status == ShareStatus.accepted
+    )
     instant = await grant_share_to_user(
         checklist_id=checklist.id,
         target_user_id=user.id,
@@ -169,7 +179,7 @@ async def _reconcile_pair(
         checklist_position_crud=checklist_position_crud,
         sync_crud=sync_crud,
         notification_crud=notification_crud,
-        via_group=_contributing_group(user, shares_on_checklist, level),
+        via_group=contributing_group(user, shares_on_checklist, level),
     )
     return "instant" if instant else "invited"
 

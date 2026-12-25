@@ -51,6 +51,8 @@ export type OutboxOpKind =
   | "bulk_remove_duplicates"
   | "bulk_set_checked"
   | "bulk_set_positions"
+  | "bulk_set_kind"
+  | "bulk_delete_section"
   | "duplicate"
   | "move_checked";
 
@@ -104,6 +106,12 @@ export interface OutboxOp {
   entityId: string;
   kind: OutboxOpKind;
   request: OutboxRequest;
+  /**
+   * Only for the bulk kinds whose request does not name its items (`bulk_check`,
+   * `bulk_uncheck`): the loaded items the op changed locally. Never sent, only used to
+   * protect them from an older server state while the op is queued.
+   */
+  itemIds?: string[];
   enqueuedAt: number;
   /** Retry counter — drives exponential backoff; survives restarts. */
   attempts: number;
@@ -163,6 +171,8 @@ export function httpStatusOf(err: unknown): number | undefined {
 //      `op-dropped` events for a flow the user intended). A `delete` for an
 //      entity with no queued create supersedes any queued edits for it (they are
 //      moot) and is appended.
+//
+// Neither rule reaches across an op that needs the card as it was (`dependsOn`).
 
 function coalesceKey(op: Pick<OutboxOp, "entityType" | "entityId" | "kind">): string {
   return `${op.entityType}:${op.entityId}:${op.kind}`;
@@ -201,8 +211,43 @@ function isChecklistChild(op: OutboxOp, checklistId: string): boolean {
 }
 
 /** Whether `op` is a card-level bulk item op (its entity is the card, not one item). */
-function isBulkItemsOp(op: OutboxOp): boolean {
+function isBulkItemsOp(op: Pick<OutboxOp, "kind">): boolean {
   return op.kind.startsWith("bulk_");
+}
+
+/** The card an op belongs to. For a card copy that is the new card, not the source. */
+function cardIdOf(op: OutboxOp): string | undefined {
+  if (op.entityType === "checklist") return op.entityId;
+  if (op.entityType === "item") return op.request.pathParams?.checklist_id;
+  return checklistLabelParentId(op) ?? undefined;
+}
+
+/**
+ * Whether the result of `op` depends on what `change` edits or deletes: a copy of the card,
+ * or for an item also a bulk item op on its card. `op` has to find on the server what the
+ * user saw, so nothing queued before it may be altered because of a change made after it.
+ */
+function dependsOn(op: OutboxOp, change: OutboxOp): boolean {
+  const cardId = cardIdOf(change);
+  return (
+    cardId !== undefined &&
+    op.request.pathParams?.checklist_id === cardId &&
+    (isCardCopyKind(op.kind) || (change.entityType === "item" && isBulkItemsOp(op)))
+  );
+}
+
+/**
+ * The cards whose items have to be read again after the server ran `op`. The op decides
+ * there which items it touches. If somebody else changed the card meanwhile, that is not
+ * what the client did locally, and an item the server left alone never comes with a delta.
+ * Not for bulk ops that name their items.
+ */
+export function cardsToRereadAfter(op: OutboxOp): string[] {
+  const cardId = op.request.pathParams?.checklist_id;
+  if (op.kind === "duplicate") return [op.entityId];
+  if (op.kind === "move_checked") return cardId ? [op.entityId, cardId] : [op.entityId];
+  if (!isBulkItemsOp(op) || op.kind === "bulk_set_checked" || op.kind === "bulk_set_positions") return [];
+  return cardId ? [cardId] : [];
 }
 
 /**
@@ -236,6 +281,12 @@ export function coalesce(
     const hasUnlockedCreate = queue.some(
       (op) => op.entityId === incoming.entityId && cancelledByDelete(op) && !lockedSeqs.has(op.seq)
     );
+    // Without its source a copy fails, and a section op needs its heading in the place it
+    // had back then. So the whole history stays queued, and the delete runs after it.
+    const first = queue.findIndex((op) => op.entityId === incoming.entityId);
+    if (first !== -1 && queue.slice(first + 1).some((op) => dependsOn(op, incoming))) {
+      return [...queue, incoming];
+    }
     if (hasUnlockedCreate) {
       // Create never reached the server → drop the whole local history for this
       // entity and the delete itself. Cancelling a checklist create also cascades
@@ -261,14 +312,21 @@ export function coalesce(
   // Rule 1 — collapse consecutive update-like edits to the same entity.
   if (COALESCABLE.has(incoming.kind)) {
     const key = coalesceKey(incoming);
-    // A bulk item op writes the same fields, so an edit made after it must not be
-    // folded into one queued before it: the bulk op would then replay last and win.
-    const cardId = incoming.entityType === "item" ? incoming.request.pathParams?.checklist_id : undefined;
-    const lastBulk = queue.findLastIndex(
-      (op) => cardId !== undefined && isBulkItemsOp(op) && op.request.pathParams?.checklist_id === cardId
+    // An edit must not be folded into one queued before a bulk op or a copy of the card:
+    // the bulk op would then replay last and win, and the copy would contain the edit.
+    // Deleting an item outdents its subitems on the server, so the same goes for a
+    // position after an item delete.
+    const barrier = queue.findLastIndex(
+      (op) =>
+        dependsOn(op, incoming) ||
+        (incoming.entityType === "item" &&
+          incoming.kind === "position" &&
+          op.entityType === "item" &&
+          op.kind === "delete" &&
+          cardIdOf(op) === cardIdOf(incoming))
     );
     const idx = queue.findIndex(
-      (op, i) => i > lastBulk && coalesceKey(op) === key && !lockedSeqs.has(op.seq)
+      (op, i) => i > barrier && coalesceKey(op) === key && !lockedSeqs.has(op.seq)
     );
     if (idx !== -1) {
       const existing = queue[idx]!;
@@ -310,6 +368,13 @@ export function queuedCreateIds(
   return ids;
 }
 
+/** Entities with a queued delete: the user removed them here, the server still has them. */
+export function queuedDeleteIds(queue: readonly OutboxOp[], entityType: OutboxEntityType): Set<string> {
+  return new Set(
+    queue.filter((op) => op.entityType === entityType && op.kind === "delete").map((op) => op.entityId)
+  );
+}
+
 // ── Outbox-derived field guard (WI-11, review finding #2) ────────────────────
 //
 // A queued op is an undrained local edit: until it replays, the server row still
@@ -333,7 +398,7 @@ function itemOpFields(op: OutboxOp): EditGuardField[] {
   const body = op.request.body ?? {};
   switch (op.kind) {
     case "update":
-      return "text" in body ? ["text"] : [];
+      return (["text", "collapsed"] as const).filter((field) => field in body);
     case "state":
       return ["state.checked"];
     case "position": {
@@ -370,8 +435,8 @@ function checklistOpFields(op: OutboxOp): EditGuardField[] {
   }
 }
 
-/** What a bulk op writes per item, for the kinds that name their items. */
-function bulkItemWrites(op: Pick<OutboxOp, "kind" | "request">): OwnWrite[] {
+/** What a bulk op writes per item, for the kinds that know their items. */
+function bulkItemWrites(op: Pick<OutboxOp, "kind" | "request" | "itemIds">): OwnWrite[] {
   const body = op.request.body ?? {};
   if (op.kind === "bulk_set_checked") {
     return (body.item_ids as string[]).map((id) => ({
@@ -381,12 +446,28 @@ function bulkItemWrites(op: Pick<OutboxOp, "kind" | "request">): OwnWrite[] {
       value: body.checked,
     }));
   }
+  if (op.kind === "bulk_check" || op.kind === "bulk_uncheck") {
+    const value = op.kind === "bulk_check";
+    return (op.itemIds ?? []).map((id) => ({ kind: "item", id, field: "state.checked", value }));
+  }
   if (op.kind === "bulk_set_positions") {
     return (body.items as Array<{ id: string; index?: number; indentation?: number }>).flatMap((it) =>
       (["index", "indentation"] as const)
         .filter((key) => it[key] !== undefined)
         .map((key): OwnWrite => ({ kind: "item", id: it.id, field: `position.${key}`, value: it[key] }))
     );
+  }
+  if (op.kind === "bulk_set_kind") {
+    const id = body.item_id as string;
+    const write = (field: EditGuardField, value: unknown): OwnWrite => ({ kind: "item", id, field, value });
+    // The server resets the other three along with the kind.
+    return [
+      write("kind", body.kind),
+      write("collapsed", false),
+      write("state.checked", false),
+      write("position.indentation", 0),
+      ...("text" in body ? [write("text", body.text)] : []),
+    ];
   }
   return [];
 }
@@ -445,6 +526,8 @@ const GUARDED_FIELDS: ReadonlySet<string> = new Set<EditGuardField>([
   "text",
   "color_id",
   "labels",
+  "kind",
+  "collapsed",
   "state.checked",
   "position.index",
   "position.indentation",
@@ -473,7 +556,7 @@ export function opOwnWrites(op: OutboxOpInput): OwnWrite[] {
     return checklistId ? [{ kind: "checklist", id: checklistId, field: "labels", value: ANY_OWN_VALUE }] : [];
   }
   if (op.kind === "delete") return [];
-  if (op.kind === "bulk_set_checked" || op.kind === "bulk_set_positions") return bulkItemWrites(op);
+  if (isBulkItemsOp(op)) return bulkItemWrites(op);
   const prefix = op.kind === "state" ? "state." : op.kind === "position" ? "position." : "";
   const writes: OwnWrite[] = [];
   const visit = (obj: Record<string, unknown>, path: string): void => {
@@ -604,6 +687,8 @@ export interface OutboxStore {
 export type OutboxEvent =
   /** A terminal error (403/404/409/410/…) dropped an op — WI-11 surfaces this. */
   | { type: "op-dropped"; op: OutboxOp; status: number | undefined }
+  /** The server ran an op. */
+  | { type: "op-done"; op: OutboxOp }
   /**
    * The queue drained to empty. `countsDirty` is true when at least one op that
    * affects the sidebar count badges (a card create/delete/archive or a label
@@ -890,6 +975,7 @@ export class OutboxEngine {
       this.inflightSeq = null;
       await this.deps.store.remove(op.opId);
       this.deps.onChange?.(this.ops.length);
+      this.deps.emit?.({ type: "op-done", op });
     }
     if (this.ops.length === 0) {
       const countsDirty = this.countsDirty;

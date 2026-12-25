@@ -22,6 +22,11 @@ log = get_logger()
 config = Config()
 
 
+# Postgres rejects a NOTIFY payload of 8000 bytes or more. A user id takes 40 bytes and a
+# public link token about 50, so this many of both stay well below.
+_NOTIFY_MAX_RECIPIENTS = 75
+
+
 def _utcnow() -> datetime.datetime:
     return datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
 
@@ -139,7 +144,14 @@ class SyncNotifiationCRUD(
         ``notification`` (personal bell events, not board data returned by the
         delta feed) and the poke itself get no poke — avoids useless pulls and
         recursion.
+
+        A ``label`` event carries the id of a label in ``cl_id``. Nobody can be
+        resolved from that, so the recipients have to be given.
         """
+        if noti.upd_prop == "label":
+            if target_user_ids is None:
+                raise ValueError("A 'label' event needs explicit target_user_ids.")
+            target_tokens = []
         await self._emit(noti, target_user_ids, target_tokens)
 
         if noti.upd_prop not in ("changes_available", "notification"):
@@ -175,19 +187,26 @@ class SyncNotifiationCRUD(
                 if target_tokens is not None
                 else await self._resolve_target_tokens(noti.cl_id)
             )
-            payload = json.dumps({
-                "timestamp": noti.timestamp,
-                "cl_id": str(noti.cl_id),
-                "cli_id": str(noti.cli_id) if noti.cli_id else None,
-                "upd_prop": noti.upd_prop,
-                "server_seq": noti.server_seq,
-                "target_user_ids": [str(uid) for uid in target_ids],
-                "target_tokens": list(target_tok),
-            })
-            await self.session.execute(
-                text("SELECT pg_notify('checkcheck_sync', :payload)"),
-                {"payload": payload},
-            )
+            # Several messages when there are many recipients, each one in exactly one.
+            user_ids = [str(uid) for uid in dict.fromkeys(target_ids)]
+            tokens = list(dict.fromkeys(target_tok))
+            for start in range(
+                0, max(len(user_ids), len(tokens), 1), _NOTIFY_MAX_RECIPIENTS
+            ):
+                part = slice(start, start + _NOTIFY_MAX_RECIPIENTS)
+                payload = json.dumps({
+                    "timestamp": noti.timestamp,
+                    "cl_id": str(noti.cl_id),
+                    "cli_id": str(noti.cli_id) if noti.cli_id else None,
+                    "upd_prop": noti.upd_prop,
+                    "server_seq": noti.server_seq,
+                    "target_user_ids": user_ids[part],
+                    "target_tokens": tokens[part],
+                })
+                await self.session.execute(
+                    text("SELECT pg_notify('checkcheck_sync', :payload)"),
+                    {"payload": payload},
+                )
             await self.session.commit()
         else:
             # SQLite: plain INSERT. The drain loop delivers notifications in

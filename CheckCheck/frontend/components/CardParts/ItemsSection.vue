@@ -61,7 +61,8 @@ const props = defineProps({
   // items" label, no toggle).
   editMode: { type: Boolean, default: false },
   checkedCount: { type: Number, default: 0 },
-  uncheckedCount: { type: Number, default: 0 },
+  // Rows of the open list: open items and headings, without collapsed ones.
+  openRowCount: { type: Number, default: 0 },
   // Board preview only: the total row budget for the card.
   showMaxItems: { type: Number, required: false },
   // False on a public view-level link that has no session storage to fall back
@@ -77,8 +78,8 @@ const hasChecked = computed(() => showCheckedSection(props.checkedCount));
 // items left over, and nothing at all while the section is collapsed.
 const showCheckedItemCount = computed<number | undefined>(() => {
   if (props.showMaxItems) {
-    if (props.showMaxItems - props.uncheckedCount > 0 && !props.collapsed) {
-      return props.showMaxItems - props.uncheckedCount;
+    if (props.showMaxItems - props.openRowCount > 0 && !props.collapsed) {
+      return props.showMaxItems - props.openRowCount;
     } else {
       return 0;
     }

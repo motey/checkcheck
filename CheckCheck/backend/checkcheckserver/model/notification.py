@@ -33,6 +33,10 @@ class NotificationType(str, enum.Enum):
 
     card_shared = "card_shared"  # a card was instantly shared with the user
     card_invited = "card_invited"  # the user was invited to a card (invite flow)
+    # The same for a label (one per label, not per card in it). These two follow the
+    # settings of their card twins, see notify/prefs.py.
+    label_shared = "label_shared"
+    label_invited = "label_invited"
     public_link_opened = "public_link_opened"  # a public link was opened (to owner)
     # A reminder the user set on a card came due (chunk R2 of the date-reminder
     # plan). The only type with no actor: the recipient asked for it themselves,
@@ -53,7 +57,7 @@ class NotificationCreate(TimestampedModel, table=False):
     )
     cl_id: Optional[uuid.UUID] = Field(
         default=None,
-        description="The checklist this notification refers to, if any.",
+        description="The checklist this notification refers to, if any. Null for a label, whose id is `label_id` in the payload.",
     )
     payload: Optional[dict] = Field(
         default=None,

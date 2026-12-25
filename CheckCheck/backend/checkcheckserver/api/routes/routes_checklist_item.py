@@ -58,6 +58,8 @@ from checkcheckserver.model.checklist_item import (
     CheckListItemUpdate,
     CheckListItemCreate,
     CheckListItemRead,
+    CheckListItemSetKind,
+    CheckListSectionRef,
 )
 
 from checkcheckserver.config import Config
@@ -101,8 +103,24 @@ CheckListItemQueryParams: Type[QueryParamsInterface] = create_query_params_class
 from pydantic import BaseModel, Field
 
 
+class SectionCountsRead(BaseModel):
+    """Item counts of one section over all its items, loaded or not."""
+
+    model_config = {"from_attributes": True}
+
+    item_count: int = Field(default=0)
+    item_checked_count: int = Field(default=0)
+
+
 class CheckListsItemPreview(BaseModel):
-    items: List[CheckListItemRead]
+    items: List[CheckListItemRead] = Field(
+        description="The first rows of the card, headings included. Can exceed the "
+        "limit by the headings and items the shown rows belong to."
+    )
+    sections: Dict[uuid.UUID, SectionCountsRead] = Field(
+        default_factory=dict,
+        description="Counts per section, by the id of its heading.",
+    )
     item_count: int = Field(
         default=0, description="Total count of checklist items in the backend."
     )
@@ -135,6 +153,21 @@ class BulkItemOpResult(BaseModel):
     item_unchecked_count: int = Field(
         default=0, description="Total count of unchecked items after the op."
     )
+
+
+def require_item_update_permission(
+    update: CheckListItemUpdate, checklist_access: UserChecklistAccess
+) -> None:
+    """Item PATCH, authed and public: the route lets 'check' in, because folding a
+    section is a display flag on the card like ``checked_items_collapsed``. Any other
+    field is content and needs 'edit'."""
+    if update.model_fields_set == {"collapsed"}:
+        return
+    if not checklist_access.has_at_least(ChecklistAccessLevel.edit):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Editing an item requires 'edit' permission.",
+        )
 
 
 async def bulk_item_op_result(
@@ -193,12 +226,13 @@ async def list_items(
         limit_per_checklist=limit_per_checklist,
     )
     result = {}
-    for id, items in preview_per_checklist.items():
+    for id, preview in preview_per_checklist.items():
         result[id] = CheckListsItemPreview(
-            items=items,
-            item_count=await checklist_item_crud.count(id),
-            item_checked_count=await checklist_item_crud.count(id, checked=True),
-            item_unchecked_count=await checklist_item_crud.count(id, checked=False),
+            items=preview.items,
+            sections=preview.sections,
+            item_count=preview.item_count,
+            item_checked_count=preview.item_checked_count,
+            item_unchecked_count=preview.item_count - preview.item_checked_count,
         )
     return result
 
@@ -227,6 +261,7 @@ async def list_checklist_items(
         total_count=await checklist_item_crud.count(
             checklist_id=checklist_id,
             checked=checked,
+            include_headings=True,
         ),
         offset=pagination.offset,
         count=len(result_items),
@@ -356,18 +391,22 @@ async def create_checklist_item(
 @fast_api_checklist_item_router.patch(
     "/checklist/{checklist_id}/item/{checklist_item_id}",
     response_model=CheckListItemRead,
-    description=f"Update an existing item in a checklist.",
+    description=(
+        "Update an existing item in a checklist. 'collapsed' requires 'check', "
+        "everything else 'edit'."
+    ),
 )
 async def update_checklist_item(
     checklist_item_id: uuid.UUID,
     checklist_item_update: CheckListItemUpdate,
     checklist_access: UserChecklistAccess = Security(
-        require_checklist_permission(ChecklistAccessLevel.edit)
+        require_checklist_permission(ChecklistAccessLevel.check)
     ),
     checklist_item_crud: CheckListItemCRUD = Depends(CheckListItemCRUD.get_crud),
     sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
     current_user: User = Depends(get_current_user),
 ) -> CheckListItemRead:
+    require_item_update_permission(checklist_item_update, checklist_access)
     checklist_id = checklist_access.checklist.id
     checklist_item_not_exists_error = HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
@@ -453,21 +492,33 @@ async def delete_checklist_item(
     response_model=BulkItemOpResult,
     description=(
         "Soft-delete every currently-checked item of a checklist in a single "
-        "operation. Unchecked subitems of a deleted item stay and become normal "
-        "items. Requires 'edit'. Offline-safe (one outbox op); idempotent on "
+        "operation, or only those of one section. Headings stay. Unchecked subitems "
+        "of a deleted item stay and become normal items. Requires 'edit'. Offline-safe (one outbox op); idempotent on "
         "replay (already-tombstoned items are skipped)."
     ),
 )
 async def delete_checked_items(
+    section: Optional[CheckListSectionRef] = Body(default=None),
     checklist_access: UserChecklistAccess = Security(
         require_checklist_permission(ChecklistAccessLevel.edit)
     ),
     checklist_item_crud: CheckListItemCRUD = Depends(CheckListItemCRUD.get_crud),
     sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
 ) -> BulkItemOpResult:
-    checklist_id = checklist_access.checklist.id
+    return await apply_delete_checked_items(
+        checklist_access.checklist.id, section, checklist_item_crud, sync_crud
+    )
+
+
+async def apply_delete_checked_items(
+    checklist_id: uuid.UUID,
+    section: Optional[CheckListSectionRef],
+    checklist_item_crud: CheckListItemCRUD,
+    sync_crud: SyncNotifiationCRUD,
+) -> BulkItemOpResult:
+    """Shared by the authed route and its public link twin."""
     affected = await checklist_item_crud.delete_checked_items(
-        checklist_id=checklist_id
+        checklist_id=checklist_id, section_id=section.section_id if section else None
     )
     if affected:
         # One poke for the whole batch; the auto-appended `changes_available`
@@ -480,12 +531,94 @@ async def delete_checked_items(
 
 
 @fast_api_checklist_item_router.post(
+    "/checklist/{checklist_id}/items/delete-section",
+    response_model=BulkItemOpResult,
+    description=(
+        "Soft-delete a heading together with all items of its section, checked or "
+        "not. To delete only the heading, delete it like an item: its items then "
+        "join the section above. Requires 'edit'. Offline-safe (one outbox op); "
+        "idempotent on replay."
+    ),
+)
+async def delete_section(
+    section: CheckListSectionRef,
+    checklist_access: UserChecklistAccess = Security(
+        require_checklist_permission(ChecklistAccessLevel.edit)
+    ),
+    checklist_item_crud: CheckListItemCRUD = Depends(CheckListItemCRUD.get_crud),
+    sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
+) -> BulkItemOpResult:
+    return await apply_delete_section(
+        checklist_access.checklist.id, section, checklist_item_crud, sync_crud
+    )
+
+
+async def apply_delete_section(
+    checklist_id: uuid.UUID,
+    section: CheckListSectionRef,
+    checklist_item_crud: CheckListItemCRUD,
+    sync_crud: SyncNotifiationCRUD,
+) -> BulkItemOpResult:
+    """Shared by the authed route and its public link twin."""
+    affected = await checklist_item_crud.delete_section(
+        checklist_id=checklist_id, section_id=section.section_id
+    )
+    if affected:
+        await sync_crud.create(SyncNotification(
+            cl_id=checklist_id, cli_id=None, upd_prop="item_deleted"
+        ))
+    return await bulk_item_op_result(checklist_item_crud, checklist_id, affected)
+
+
+@fast_api_checklist_item_router.post(
+    "/checklist/{checklist_id}/items/set-kind",
+    response_model=BulkItemOpResult,
+    description=(
+        "Turn an item into a heading or a heading into an item, optionally with a new "
+        "text. A new heading loses its tick, and subitems right below it become normal "
+        "items. Requires 'edit'. Offline-safe (one outbox op); idempotent on replay, "
+        "an item that no longer exists is skipped."
+    ),
+)
+async def set_item_kind(
+    body: CheckListItemSetKind,
+    checklist_access: UserChecklistAccess = Security(
+        require_checklist_permission(ChecklistAccessLevel.edit)
+    ),
+    checklist_item_crud: CheckListItemCRUD = Depends(CheckListItemCRUD.get_crud),
+    sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
+) -> BulkItemOpResult:
+    return await apply_set_item_kind(
+        checklist_access.checklist.id, body, checklist_item_crud, sync_crud
+    )
+
+
+async def apply_set_item_kind(
+    checklist_id: uuid.UUID,
+    body: CheckListItemSetKind,
+    checklist_item_crud: CheckListItemCRUD,
+    sync_crud: SyncNotifiationCRUD,
+) -> BulkItemOpResult:
+    """Shared by the authed route and its public link twin."""
+    affected = await checklist_item_crud.set_item_kind(
+        checklist_id=checklist_id, item_id=body.item_id, kind=body.kind, text=body.text
+    )
+    if affected:
+        # Card-level: the items below may have changed as well.
+        await sync_crud.create(SyncNotification(
+            cl_id=checklist_id, cli_id=None, upd_prop="item_position"
+        ))
+    return await bulk_item_op_result(checklist_item_crud, checklist_id, affected)
+
+
+@fast_api_checklist_item_router.post(
     "/checklist/{checklist_id}/items/remove-duplicates",
     response_model=BulkItemOpResult,
     description=(
         "Soft-delete duplicate items of a checklist in a single operation. Items "
         "are duplicates when their text matches ignoring case and whitespace. Per "
         "group the topmost unchecked copy stays, otherwise the topmost copy. "
+        "Sections are compared with each other, headings are ignored. "
         "Subitems of a removed item become normal items. "
         "Requires 'edit'. Offline-safe (one outbox op); idempotent on replay."
     ),
@@ -514,7 +647,8 @@ async def remove_duplicate_items(
     response_model=BulkItemOpResult,
     description=(
         "Sort all items of a checklist (checked and unchecked) A to Z once by "
-        "rewriting their positions to 1, 2, 3, ... Subitems stay with their item "
+        "rewriting their positions to 1, 2, 3, ... Each section is sorted on its "
+        "own and headings keep their order. Subitems stay with their item "
         "and are sorted within it. Natural order, ignoring case, "
         "accents and whitespace; empty items go last. Manual reordering keeps "
         "working afterwards. Requires 'edit'. Offline-safe (one outbox op); "

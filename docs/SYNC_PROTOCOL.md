@@ -62,7 +62,7 @@ Authorization: Bearer <token>        (or session cookie)
 | param   | type            | meaning |
 |---------|-----------------|---------|
 | `since` | int (default 0) | The device’s cursor. `0` = full bootstrap (§6). |
-| `known` | csv of uuids    | Optional. The checklist ids the client currently has cached. Used **only** to compute `removed_checklist_ids` (access revocations, §7). Omit on the first pull. Unparseable ids are skipped, not rejected. |
+| `known` | csv of uuids    | Optional. The checklist ids the client currently has cached. Used to compute `removed_checklist_ids` (access revocations, §7) and to ship accessible cards the client is missing. Send it empty when no card is cached, omit it on the first pull. Unparseable ids are skipped, not rejected. |
 
 ### Response (`ChangesResponse`)
 
@@ -80,7 +80,7 @@ Authorization: Bearer <token>        (or session cookie)
   // Removals, as id lists:
   "checklist_tombstones": ["…"],   // cards soft-deleted since `since`
   "item_tombstones":      ["…"],   // items soft-deleted since `since`
-  "label_tombstones":     ["…"],   // labels soft-deleted since `since`
+  "label_tombstones":     ["…"],   // labels gone since `since`: deleted, or no longer shared with you
   "removed_checklist_ids":["…"]    // cards you LOST ACCESS to (revoked share) — see §7
 }
 ```
@@ -93,7 +93,7 @@ Authorization: Bearer <token>        (or session cookie)
    `id` (LWW — the server row always wins; see §4 for the focused-edit caveat).
 3. Delete every id in the three `*_tombstones` lists **and** in
    `removed_checklist_ids` from the stores.
-4. Persist `next_cursor`.
+4. Persist `next_cursor`, in the same transaction as the rows (§10).
 
 Application is **idempotent**: re-applying the same delta yields the same state, so
 delivering a row twice is harmless.
@@ -101,10 +101,29 @@ delivering a row twice is harmless.
 ### Grouping / emission rules
 
 - A checklist is emitted at **card level** when its own row, *this user’s* position
-  for it, or *this user’s* label set for it changed. Item edits surface
-  **independently** — an item change does **not** re-emit its parent card.
-- Nested `labels` on a checklist are the **caller’s own** per-user set;
-  `my_permission` is the caller’s effective permission.
+  for it, *this user’s* access level, or the set of labels *this user* sees on it
+  changed. Item edits surface **independently**: an item change does **not** re-emit
+  its parent card. Neither does renaming or recolouring a label: the label comes in
+  `labels`, and the client has to refresh the copies of it nested in its cards.
+- Nested `labels` on a checklist are the labels **the caller sees** on it: those the
+  caller attached, plus those the **owner of the card** attached, as far as the caller
+  has the label (own, or an accepted share). Labels attached by anybody else are never
+  sent. `private_label_ids` names those of them that only the caller sees, because the
+  caller attached them and the owner of the card did not. It is always empty on own
+  cards and does not depend on whether the label is shared.
+- `my_permission` on a checklist is the caller’s effective permission, the highest of
+  all ways the card is shared with them (directly, through a group, through a label).
+- `labels` holds the caller’s own labels and accepted shared ones, each with the
+  caller’s own `sort_order`, `my_permission` (`owner`, or the level of the share),
+  `is_shared` and `owner_name`. A label is emitted when the label itself or the
+  caller’s share of it changed. For the owner, a change of **any** share of the label
+  counts, because `is_shared` depends on it.
+- `label_tombstones` holds own labels that were deleted and shared ones the caller does
+  not have any more: the share was revoked, the caller left, or the label was deleted.
+  It also names labels the caller is only **invited** to or declined, since a share may
+  have ended and been offered again while the device was away. For a label the device
+  never had, the id has no effect. Clients remove the label and its chips from all
+  cards. The cards themselves are handled by §7.
 
 ### Delivery guarantee: at-least-once, never at-most-once
 
@@ -203,26 +222,41 @@ account at this app’s scale; if that ever changes, add page limiting behind
 ### Access gained (a card is shared to you)
 
 When a user gains access to a checklist, the **whole tree predates the grant** (its
-rows carry a lower `server_seq` than the collaborator row). The feed handles this by
-keying delivery off the caller’s **accepted collaborator row’s** `server_seq`: when
-that is `> since`, the card **and all its live items** are shipped in full,
-regardless of their own seq. No client action needed beyond normal delta
-application. (A later permission change re-delivers the tree — minor, documented
-waste.)
+rows carry a lower `server_seq` than the grant). Every way of gaining access creates
+the user’s board position for the card, and the feed keys delivery off the moment that
+row was created: when it is `> since`, the card **and all its live items** are shipped
+in full, regardless of their own seq. No client action needed beyond normal delta
+application. A later change of the permission level only re-emits the card.
+
+This includes access through a **shared label**. A card is in a shared label when the
+**owner of the card** attached the label. Everybody who has the label then has access to
+the card, so one accepted share, or one attached label, can bring many cards at once.
+They arrive like any other gained card.
 
 ### Access lost (a share is revoked)
 
-Collaborator revoke is a **hard delete** (WI-2), so there is no tombstone/seq signal
-for it. Because the server is stateless, the client must tell the server what it
-still holds:
+Losing access removes the user’s access and board position with a **hard delete**, so
+there is no tombstone/seq signal for it. That goes for a revoked share as well as for a
+card or a user leaving a shared label. A card that is still shared with the user in
+another way stays, at most with a different `my_permission`. Because the server is
+stateless, the client must tell the server what it still holds:
 
 - The client passes its cached checklist ids as `known=<id>,<id>,…`.
 - The server returns `removed_checklist_ids = known − currently-accessible −
   already-tombstoned`.
 - The client removes those cards from its stores.
+- The other way round, accessible cards that are missing from `known` are shipped in full
+  (card and all items), even if nothing changed. This brings back a card the client removed
+  on its own when the user keeps it: the server refused the delete, or a shared label still
+  gives access. Cards with a queued delete therefore belong into `known`, cards with a
+  queued create do not.
+
+The label itself is different: an ended label share keeps its row on the server, so it
+does have a seq, and the label is reported in `label_tombstones` (§3).
 
 Online clients also learn of a revoke **immediately** via the SSE poke (the revoke
-emits `share_removed` / `checklist_deleted` to the removed user, §9); the `known`
+emits `share_removed` / `checklist_deleted` to the removed user, or `changes_available`
+alone when the access came from a label, §9); the `known`
 diff is the **offline catch-up** path for a device that was away during the revoke.
 
 ---
@@ -242,6 +276,48 @@ WI-7 outbox).
 
 Terminal errors must be distinguishable from retryable ones so a dropped op is a
 deliberate, surfaced event (WI-11), never a silent loss.
+
+### A refused label
+
+Attaching and removing labels are normal queued writes
+(`PUT` / `DELETE /api/checklist/{id}/label/{label_id}`), and shared labels add ways for
+the server to refuse them:
+
+- **Attach, `403`:** the label is shared, and the caller is not the owner of the card,
+  or has the label without `edit`. A label that is not shared goes on every card the
+  caller can see.
+- **Attach, `404`:** the caller does not have the label (any more), for example because
+  the share ended while the write was queued.
+- **Remove, `403`:** the owner of the card attached the label, so it is not the caller’s
+  to remove. The caller’s own link can always be removed.
+
+An attach that was already applied is not refused on replay, as long as the caller still
+has the label.
+
+The op is dropped like any other, but a pull does **not** repair the card: nothing
+changed on the server, so no delta takes the optimistic chip back. The client has to
+read the card again (`GET /api/checklist/{id}`), after a pull and in the same queue, and
+must keep the fields that still have a queued write (§4). If the read fails, it is
+repeated with the next pull that gets through.
+
+### Items after a refused write or a bulk operation
+
+The same gap exists for items. No delta corrects the client when
+
+- the server refused a queued item write: the optimistic change stays on screen;
+- an operation that picks its items on the server touched other items than the client
+  did, because somebody else changed the card meanwhile. These are the
+  `/items/...` endpoints without a list of items in the request (`check-all`,
+  `uncheck-all`, `delete-checked`, `delete-section`, `sort-by-name`,
+  `remove-duplicates`, `set-kind`, `move-checked`) and `duplicate`.
+
+The client then reads the items again (`GET /api/checklist/{id}/item`), for a copy those
+of the new card and for `move-checked` those of both cards. It does so after a pull and
+only while no write of that card is queued, otherwise the answer would undo that write.
+
+These operations also depend on what was queued before them. A client that merges or
+cancels queued writes must not do so across one of them. For example, a new card that is
+duplicated and then deleted offline still has to be created, or the copy has no source.
 
 ### Idempotent writes (safe replay)
 
@@ -277,7 +353,15 @@ Each board mutation emits a targeted `SyncNotification`:
 
 `upd_prop` ∈ `item_state | item_text | item_position | item_created | item_deleted
 | checklist | checklist_position | checklist_created | checklist_deleted |
-checklist_label | share_added | share_invited | share_removed | notification`.
+checklist_label | share_added | share_invited | share_removed | notification | label`.
+
+`label` says that a label, or whom it is shared with, changed. A label may be on no card
+at all, so here **`cl_id` is the id of the label**, not of a card. It goes to the
+owner and the recipients the change concerns (invited ones too), but only to those who
+are not told by a message about a card for the same change. A client that shows label
+shares or pending label invites therefore refreshes them on this event **and** when a
+delta names the label (`labels` or `label_tombstones`). Neither the shares nor the
+invites are part of the delta.
 
 The **legacy (flag-off) frontend** switches on `upd_prop` to do a targeted refetch.
 These payloads are **frozen** — the local-first work does not change or remove them
@@ -291,7 +375,8 @@ fields (`target_user_ids`, `target_tokens`) are **never** shipped to clients.
 
 Alongside **every board-mutating** per-entity event (i.e. all of the above **except**
 `notification`), the server emits an **additional** lightweight message to the same
-recipients:
+recipients. A change of access through a shared label is announced to everybody it
+affects with this message **alone**, once per user, whatever the number of cards:
 
 ```jsonc
 { "cl_id": "…", "cli_id": null, "upd_prop": "changes_available",
@@ -299,6 +384,7 @@ recipients:
 ```
 
 - `server_seq` is the server’s global high-water mark at emit time.
+- `cl_id` is that of the event the poke belongs to, so it can be the id of a label.
 - The **local-first (flag-on) client** subscribes to **only** this event as its
   single “pull `GET /api/changes`” trigger. It may **skip** the pull when
   `server_seq <= its stored cursor` (already caught up).
@@ -317,11 +403,15 @@ always pull once, since events emitted during the gap were missed.
    boot, on `changes_available` poke (when `server_seq >` cursor), and on SSE
    reconnect.
 2. On each delta: handle `full_resync`, upsert rows, delete tombstones +
-   `removed_checklist_ids`, persist the new cursor (§3).
+   `removed_checklist_ids`, persist the new cursor (§3). Store the cursor **together
+   with** the rows it covers, in one transaction: a stored cursor that is ahead of the
+   stored rows loses them for good, since the server does not send them again.
 3. Send cached ids as `known=` so revocations are reported (§7).
+   Clients with several tabs need one cursor per tab: it belongs to the board that tab
+   shows. A tab only stores its board if no newer one is stored already.
 4. Make all writes through the REST endpoints with **client-generated UUIDs**,
    queued in a persisted **outbox**; drain sequentially, retry on network/5xx, drop
-   on 403/404/409/410 and surface it (§8).
+   on 403/404/409/410 and surface it (§8). After a refused label, read the card again.
 5. Preserve the **local-edit** guard when applying a delta — keep fields that are
    focused *or* covered by an undrained outbox op, and don't resurrect offline-
    deleted rows (§4); on `full_resync` reconcile the outbox first (§5).

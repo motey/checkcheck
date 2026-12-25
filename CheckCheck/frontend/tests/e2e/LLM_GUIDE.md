@@ -81,6 +81,9 @@ tests/e2e/
   item-movement.spec.ts  drag-and-drop item reordering (inside edit modal)
   filter-search.spec.ts  label filter, search, combined label+search
   sync.spec.ts           two-context SSE sync
+  shared-labels.spec.ts  shared labels in two sessions
+  label-invites.spec.ts  label invites (invite mode only, see invites.spec.ts)
+  helpers/labels.ts      labels, cards and a second session for the two above
 ```
 
 ---

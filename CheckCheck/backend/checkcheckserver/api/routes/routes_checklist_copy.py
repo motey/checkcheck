@@ -22,10 +22,11 @@ from checkcheckserver.api.checklist_copy import (
     load_copy_response,
 )
 from checkcheckserver.db.checklist import CheckListCRUD
+from checkcheckserver.db.checklist_collaborator import lock_access_changes
 from checkcheckserver.db.checklist_position import CheckListPositionCRUD
 from checkcheckserver.db.checklist_label import ChecklistLabelCRUD
 from checkcheckserver.db.checklist_item import CheckListItemCRUD
-from checkcheckserver.item_tree import ItemTree
+from checkcheckserver.item_tree import ItemTree, is_heading
 from checkcheckserver.db.sync_notification import SyncNotifiationCRUD
 from checkcheckserver.model.checklist import (
     CheckListApiWithSubObj,
@@ -107,6 +108,7 @@ async def duplicate_checklist(
         "settings and the caller's own labels of the source; the items keep their "
         "order and checked state and are removed (tombstoned) from the source. A "
         "subitem that is separated from its item by the move becomes a normal item. "
+        "The headings of the affected sections are copied and stay in the source. "
         "Shares, public links and reminders are not copied. Requires 'edit' on the "
         "source (the same as deleting checked items). Idempotent when the body "
         "carries a client `id` for the new card: a replay returns the existing "
@@ -128,6 +130,9 @@ async def move_checked_items(
     current_user: User = Depends(get_current_user),
 ) -> CheckListApiWithSubObj:
     copy_request = copy_request or CheckListCopyRequest()
+    # Before the items are read and until the commit: two moves at once would both find
+    # the same items and create them twice. The copy takes this lock anyway.
+    await lock_access_changes(checklist_crud.session)
     replayed = await find_replayed_copy(copy_request, current_user.id, checklist_crud)
     if replayed is not None:
         return await load_copy_response(
@@ -139,13 +144,22 @@ async def move_checked_items(
         )
     source = checklist_access.checklist
     source_tree = ItemTree(await checklist_item_crud.list(checklist_id=source.id))
-    checked_items = [it for it in source_tree.items if it.state.checked]
+    checked_items = [
+        it for it in source_tree.items if it.state.checked and not is_heading(it)
+    ]
+    # The headings of their sections come along as copies, so the grouping survives.
+    headings = {
+        heading.id
+        for heading in (source_tree.heading[it.id] for it in checked_items)
+        if heading is not None
+    }
+    moving = headings | {it.id for it in checked_items}
     card = await copy_checklist(
         source=source,
         request=copy_request,
         user_id=current_user.id,
         name_suffix=MOVE_CHECKED_NAME_SUFFIX,
-        source_items=checked_items,
+        source_items=[it for it in source_tree.items if it.id in moving],
         keep_checked_state=True,
         move_out_of=source_tree,
         checklist_crud=checklist_crud,

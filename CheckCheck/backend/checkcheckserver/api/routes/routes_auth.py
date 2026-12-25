@@ -9,7 +9,7 @@ from authlib.integrations.starlette_client import OAuth
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import List, Literal, Annotated, NoReturn
+from typing import Awaitable, List, Literal, Annotated, NoReturn
 from typing_extensions import Self
 from jose import JWTError, jwt
 from fastapi import (
@@ -66,6 +66,7 @@ from checkcheckserver.db.checklist_position import CheckListPositionCRUD
 from checkcheckserver.db.sync_notification import SyncNotifiationCRUD
 from checkcheckserver.db.notification import NotificationCRUD
 from checkcheckserver.api.group_share_reconcile import reconcile_user
+from checkcheckserver.api.label_share_ops import reconcile_user_label_groups
 from checkcheckserver.model.user_session import UserSession, UserSessionCreate
 from checkcheckserver.api.auth.utils import (
     get_userinfo_from_token_or_endpoint,
@@ -315,6 +316,19 @@ Supports both browser-based and API-based flows.
 """
 
 
+async def _run_login_step(user_crud: UserCRUD, user: User, step: Awaitable) -> None:
+    """Run work that belongs to a login but must never block it: access heals with the
+    next reconcile. After an error the session is made usable again. The rollback expires
+    ``user``, and reading an expired object in an async session raises."""
+    user_id = user.id
+    try:
+        await step
+    except Exception as e:  # noqa: BLE001
+        log.error(f"Group reconcile on login failed for {user_id}: {e}", exc_info=True)
+        await user_crud.session.rollback()
+        await user_crud.session.refresh(user)
+
+
 @fast_api_auth_base_router.get(
     "/auth/oidc/callback/{provider_slug}",
     description=callback_description,
@@ -420,10 +434,11 @@ async def auth_oidc_callback(
 
     if groups_changed:
         # Grant cards shared with groups the user is now in, and drop group-derived
-        # access to groups they left. Never let a reconcile hiccup block the login
-        # itself — access self-heals on the next reconcile.
-        try:
-            await reconcile_user(
+        # access to groups they left.
+        await _run_login_step(
+            user_crud,
+            user,
+            reconcile_user(
                 user=user,
                 checklist_crud=checklist_crud,
                 checklist_group_share_crud=checklist_group_share_crud,
@@ -432,9 +447,11 @@ async def auth_oidc_callback(
                 sync_crud=sync_crud,
                 notification_crud=notification_crud,
                 user_crud=user_crud,
-            )
-        except Exception as e:  # noqa: BLE001
-            log.error(f"Group-share reconcile on login failed for {user.id}: {e}", exc_info=True)
+            ),
+        )
+        await _run_login_step(
+            user_crud, user, reconcile_user_label_groups(user_crud.session, user)
+        )
     user_auth = await user_auth_crud.create(
         UserAuthCreate(
             user_id=user.id,

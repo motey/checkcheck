@@ -5,11 +5,69 @@ on [Keep a Changelog](https://keepachangelog.com/); dates are ISO-8601.
 
 ## [Unreleased]
 
-Items can have subitems. There are no database migrations and no configuration
+## [1.2.0-beta.1] - 2026-12-26
+
+Labels can be shared, together with all the cards in them. Cards can be divided
+into sections with headings, and items can have subitems. There are two database
+migrations, which run by themselves at the first start, and no configuration
 changes.
 
 ### Added
 
+- **Share a label with people and groups.** Everybody the label is shared with sees
+  all cards in it, also the ones added later, so a "Family" label no longer means
+  sharing every card one by one. The share button is next to the label in the
+  sidebar and in the label editor. (Migration `0022`.)
+  - Each person or group gets view, check or edit rights on the cards. With edit
+    they can also add their own cards to the label, and the owner of the label can
+    edit those. If a card is shared with somebody in several ways, the highest level
+    counts.
+  - A card is in a shared label when the owner of the card put the label on it. A
+    label you have on a card of somebody else stays private: only you see it, marked
+    as "only visible to you", and the card is not shared.
+  - Before you share a label, the dialog says how many cards become visible. The
+    label picker of a card says so before you add the card to a shared label.
+  - Recipients put a shared label where they like in their own list and can leave it
+    again, until the owner shares it with them anew. Their own cards then leave the
+    label. Only the owner can rename, recolor or delete it.
+  - Access through a label is shown in the share dialog of a card and can only be
+    changed on the label. Such a card cannot be left on its own, but it can be
+    archived.
+  - A copy of a card stays in the shared label if you may add cards to it. A card that
+    gets a new owner stays in those shared labels the new owner has too.
+  - If the server asks for invitations to be accepted, this applies to labels as
+    well. The link in the notification shows the invitation in place of the cards.
+  - Recipients get one notification per label, not one per card. The settings and
+    defaults for shared cards apply to labels too.
+  - Adding a card to a shared label works offline. Sharing, leaving and answering an
+    invitation need a connection.
+- **API for shared labels.** `GET /api/label/{id}/shares` and
+  `GET /api/label/{id}/shares/group`, `PUT` and `DELETE` on
+  `/api/label/{id}/shares/{user_id}` and `/api/label/{id}/shares/group/{group}`,
+  `GET /api/user/me/label-invites`, and `POST /api/label/{id}/invites/accept` and
+  `/decline`. Labels have the new fields `my_permission`, `is_shared` and
+  `owner_name`, cards have `private_label_ids`, and the shares of a card have
+  `via_label`.
+- **Headings.** A card's list can have headings, for example "Bathroom" and
+  "Clothes" on a packing list. Everything below a heading, up to the next one, is
+  its section. (Migration `0021`.)
+  - "Add heading" is next to "Add new item". Typing `# ` at the start of an item,
+    or "Turn into heading" in its ⋮ menu, turns an item into a heading.
+    Backspace in an empty heading, or "Turn into item", turns it back.
+  - The arrow in front of a heading collapses its section and shows how many
+    items are open. This is part of the card, so everybody who has it sees it. It
+    needs permission to check items. Adding an item to a collapsed section
+    expands it.
+  - The + on a heading adds an item at the top of its section. Its ⋮ menu checks
+    or unchecks all items of the section, deletes the checked ones, removes only
+    the heading, or deletes it together with its items.
+  - Dragging a heading moves the whole section.
+  - With checked items separated, the checked ones are grouped by section. A
+    heading whose items are all checked is dimmed and says "All done".
+  - "Sort items by name" sorts within each section. "Copy list as text" writes
+    headings as `# Bathroom`, and "Add items from text" reads such lines as
+    headings.
+  - It works offline, on the board and for public links.
 - **Subitems.** An item can be indented one level to become a subitem of the
   item above it, for example "Toothbrush" and "Shampoo" below "Bathroom bag".
   Every item row in the open card has a new ⋮ menu with "Indent" and "Outdent".
@@ -25,9 +83,23 @@ changes.
 - **Two API endpoints for several items at once:**
   `POST /api/checklist/{id}/items/set-checked` (items together with their
   subitems) and `POST /api/checklist/{id}/items/set-positions`.
+- **API for headings.** Items have the new fields `kind` (`item` or `heading`) and
+  `collapsed`. `POST /api/checklist/{id}/items/set-kind` converts an item,
+  `POST /api/checklist/{id}/items/delete-section` deletes a heading with its
+  items, and `check-all`, `uncheck-all` and `delete-checked` accept a `section_id`
+  to act on one section only. The same calls exist for public links.
 
 ### Changed
 
+- `GET /api/label` also returns labels that others share with you, and a card's
+  `labels` also contain shared labels its owner attached. Changing a label of
+  somebody else, or attaching a shared label where that is not allowed, is answered
+  with `403`. Ending access to a single card that comes only from a label is answered
+  with `409`.
+- API clients that list a card's items also get its headings. They have
+  `kind: "heading"`, are never checked and are not part of the item counts.
+- A new card created while the board is filtered by a label gets that label. It
+  used to disappear from the filtered board as soon as it was closed.
 - The API accepts only `0` (item) and `1` (subitem) as `indentation` of an item
   and rejects higher values.
 - On a public link, a card that does not separate checked items now shows them in
@@ -35,8 +107,46 @@ changes.
 
 ### Fixed
 
+- **A device could overwrite a newer text with an older one.** Every device with the
+  card on screen sent a received item text, title or note back to the server half a
+  second later, without anybody typing. If the text had changed again by then, above
+  all when the device had been offline in between, the newer version was lost.
+- Offline, a copy of a new card, or a card made with "Move checked items to new
+  card", was lost if you deleted the original before the app was back online. An item
+  you deleted from the original after copying it could be missing in the copy.
+- If somebody else changed a card while you used "Delete checked", "Remove
+  duplicates", "Sort by name" or another action for the whole list offline, your
+  device could keep showing a different list than everybody else.
+- A change the server refused, for example because you may only view the card by now,
+  stayed visible on your device although it was never saved.
 - Offline, ticking an item, then using "Check all" or "Uncheck all", then ticking
   the same item again could lose the last change once the app was back online.
+- An item could not be dragged on the first try while a text field or a menu
+  button in the same card still had the focus.
+- Two people using "Move checked items to new card" on the same card at the same
+  moment each got all the items. Now they are moved only once.
+- Handing a card to a new owner twice at the same moment, for example with a double
+  click, could answer with a server error. The transfer itself had worked.
+- Reading a card at the very moment somebody added an item through a public link
+  could fail with a server error.
+- Right after "Check all" or "Uncheck all", for the whole card or a section, the
+  check marks could briefly jump back. A click at that moment did the opposite.
+- A card that had just arrived, for example a new copy or one from another device,
+  could be missing after reloading the page at that very moment. It then stayed
+  missing in this browser, and the app asked the server for the same page of cards
+  over and over.
+- With the app open in several tabs or windows, a tab could miss changes that
+  another one had already received, and could keep them from showing up after a
+  reload as well.
+- The owner of a card could not end its share with a group after leaving that group
+  themselves, if the login provider limits sharing to the own groups. The group
+  kept its access.
+- A card could not be shared with a group whose name contains a slash, such as the
+  full group paths Keycloak can send.
+- On PostgreSQL, a change to a card with about 200 or more people on it was saved,
+  but the server answered with an error and the others got no live update.
+- The bell and the list of invites showed times that were off by the time zone. A
+  new notification could say "1h ago".
 
 ## [1.1.2] - 2026-11-27
 

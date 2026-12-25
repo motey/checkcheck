@@ -1,4 +1,5 @@
 import type { Pinia } from "pinia";
+import { countItems } from "@/utils/itemTree";
 import { watchDebounced } from "@vueuse/core";
 import { useCheckListsStore } from "@/stores/checklist";
 import { useCheckListsItemStore } from "@/stores/checklist_item";
@@ -7,7 +8,7 @@ import { useReminderStore } from "@/stores/reminder";
 import { useUserStore } from "@/stores/user";
 import { usePublicConfigStore } from "@/stores/publicConfig";
 import {
-  readSnapshot,
+  readSnapshots,
   writeSnapshots,
   readCursor,
   writeCursor,
@@ -15,10 +16,13 @@ import {
   readSnapshotOwner,
   writeSnapshotOwner,
 } from "@/utils/snapshotDb";
-import { mergeDelta, type DeltaTarget, type ItemCountMaps } from "@/utils/deltaApply";
+import { mergeAllItems, mergeDelta, type DeltaTarget, type ItemCountMaps } from "@/utils/deltaApply";
 import { clearOwnWrites, combineGuards, defaultEditGuard } from "@/utils/editGuard";
 import { emitSyncNotice } from "@/utils/syncNotices";
 import { beginSync, endSync } from "@/utils/syncStatus";
+import { compareLabels } from "@/utils/labelRules";
+import { emitLabelsChanged } from "@/utils/labelChanges";
+import { httpStatusOf } from "@/utils/outbox";
 import { useOutbox } from "@/composables/useOutbox";
 import { unsubscribePushLocally } from "@/utils/pushLifecycle";
 
@@ -61,6 +65,7 @@ const SPECS: PersistSpec[] = [
       total_backend_count_per_checklist: s.total_backend_count_per_checklist,
       total_backend_count_unchecked_per_checklist: s.total_backend_count_unchecked_per_checklist,
       total_backend_count_checked_per_checklist: s.total_backend_count_checked_per_checklist,
+      unloaded_section_counts: s.unloaded_section_counts,
     }),
   },
   {
@@ -97,17 +102,33 @@ function serialize<T>(value: T): T {
  * local-first plugin awaits this.
  */
 export async function hydrateStores(pinia: Pinia): Promise<void> {
-  await Promise.all(
-    SPECS.map(async (spec) => {
-      try {
-        const data = await readSnapshot<Record<string, unknown>>(spec.id);
-        if (data) spec.use(pinia).$patch(data);
-      } catch (err) {
-        console.warn(`[localFirst] failed to hydrate store "${spec.id}"`, err);
-      }
-    })
-  );
+  const { snapshots, cursor } = await readSnapshots(SPECS.map((spec) => spec.id));
+  for (const spec of SPECS) {
+    try {
+      const data = snapshots[spec.id];
+      if (data) spec.use(pinia).$patch(data);
+    } catch (err) {
+      console.warn(`[localFirst] failed to hydrate store "${spec.id}"`, err);
+    }
+  }
+  tabCursor = cursor;
 }
+
+/**
+ * The cursor of the board in the stores of THIS tab. The stored cursor belongs to the
+ * stored board, and all tabs share that: another tab may have pulled changes this one has
+ * not seen. Pulling from the stored cursor would skip them here for good. `null` until
+ * the stores are hydrated.
+ */
+let tabCursor: number | null = null;
+
+/** Test-only: forget the cursor of the previous test. */
+export function __resetTabCursorForTests(): void {
+  tabCursor = null;
+}
+
+/** The stores a delta writes to. They are stored along with its cursor. */
+const BOARD_STORES = ["checkList", "checkListitem", "checkListLabelStore"];
 
 /**
  * Wire debounced persistence: a Pinia plugin that, for each snapshotted store,
@@ -124,7 +145,10 @@ export function registerSnapshotPersistence(pinia: Pinia): void {
     watchDebounced(
       () => spec.pick(store.$state),
       (slice) => {
-        void writeSnapshots({ [store.$id]: serialize(slice) });
+        // A tab that is behind must not replace the board a newer one has stored. Its own
+        // writes are safe in the outbox, and it stores its board again once it caught up.
+        const coveredSeq = BOARD_STORES.includes(store.$id) ? (tabCursor ?? 0) : undefined;
+        void writeSnapshots({ [store.$id]: serialize(slice) }, coveredSeq);
       },
       { deep: true, debounce: 500, maxWait: 2000 }
     );
@@ -168,7 +192,8 @@ export async function reconcileAccount(pinia: Pinia, userId: string): Promise<bo
   if (owner && owner !== userId) {
     // Someone else logged in on this browser — invalidate everything the previous
     // user left behind before it is read or drained under the new session.
-    await dropSnapshot(); // clears snapshot + cursor (readCursor → 0 → since=0 pull)
+    await dropSnapshot(); // clears snapshot + cursor
+    tabCursor = 0; // since=0 pull
     try {
       await useOutbox().clearAll();
     } catch (err) {
@@ -197,6 +222,7 @@ export async function reconcileAccount(pinia: Pinia, userId: string): Promise<bo
  */
 export async function clearLocalState(): Promise<void> {
   await dropSnapshot();
+  tabCursor = 0;
   clearOwnWrites();
   try {
     await useOutbox().clearAll();
@@ -208,7 +234,7 @@ export async function clearLocalState(): Promise<void> {
 // ── Delta application (WI-10) ────────────────────────────────────────────────
 //
 // The single read path for server truth once the localFirst flag is on: pull
-// GET /api/changes from the persisted cursor and fold the result into the live
+// GET /api/changes from the cursor of this tab and fold the result into the live
 // stores (upsert rows, drop tombstones + revoked cards, persist the new cursor).
 // Driven on boot (runBackgroundSync), on the SSE `changes_available` poke, and
 // on SSE reconnect (composables/useSync.ts) — replacing the legacy per-entity
@@ -229,6 +255,16 @@ function isEmptyDelta(res: ChangesResponseType): boolean {
     !res.item_tombstones.length &&
     !res.label_tombstones.length &&
     !res.removed_checklist_ids.length
+  );
+}
+
+/** The board of this tab, as it has to be stored along with its cursor. */
+function deltaSnapshots(pinia: Pinia): Record<string, unknown> {
+  return Object.fromEntries(
+    BOARD_STORES.map((id) => {
+      const spec = SPEC_BY_ID.get(id)!;
+      return [id, serialize(spec.pick(spec.use(pinia)))];
+    })
   );
 }
 
@@ -356,10 +392,10 @@ async function rebuildFromFull(pinia: Pinia, res: ChangesResponseType): Promise<
   const fullyLoaded: Record<string, boolean> = {};
   for (const [clId, list] of Object.entries(itemsByChecklist)) {
     list.sort((a, b) => a.position.index - b.position.index || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    const c = list.filter((i) => i.state.checked).length;
-    total[clId] = list.length;
-    checked[clId] = c;
-    unchecked[clId] = list.length - c;
+    const c = countItems(list);
+    total[clId] = c.total;
+    checked[clId] = c.checked;
+    unchecked[clId] = c.unchecked;
     fullyLoaded[clId] = true;
   }
 
@@ -375,7 +411,7 @@ async function rebuildFromFull(pinia: Pinia, res: ChangesResponseType): Promise<
   itemStore.total_backend_count_per_checklist = total;
   itemStore.total_backend_count_checked_per_checklist = checked;
   itemStore.total_backend_count_unchecked_per_checklist = unchecked;
-  labelStore.labels = [...res.labels].sort((a, b) => (b.sort_order ?? 0) - (a.sort_order ?? 0));
+  labelStore.labels = [...res.labels].sort(compareLabels);
 
   // Re-insert the offline-created cards the reset server doesn't know yet (B4).
   for (const card of survivingCards) {
@@ -383,22 +419,23 @@ async function rebuildFromFull(pinia: Pinia, res: ChangesResponseType): Promise<
     const list = survivingItems[card.id] ?? [];
     itemStore.checkListsItems[card.id] = list;
     itemStore.checklistWasFullLoadedOnce[card.id] = true;
-    const c = list.filter((i) => i.state.checked).length;
-    itemStore.total_backend_count_per_checklist[card.id] = list.length;
-    itemStore.total_backend_count_checked_per_checklist[card.id] = c;
-    itemStore.total_backend_count_unchecked_per_checklist[card.id] = list.length - c;
+    const c = countItems(list);
+    itemStore.total_backend_count_per_checklist[card.id] = c.total;
+    itemStore.total_backend_count_checked_per_checklist[card.id] = c.checked;
+    itemStore.total_backend_count_unchecked_per_checklist[card.id] = c.unchecked;
   }
   if (survivingCards.length > 0) {
     checkListStore.total_backend_count += survivingCards.length;
     await checkListStore._sort();
   }
 
-  await writeCursor(res.next_cursor);
+  tabCursor = res.next_cursor;
+  await writeCursor(res.next_cursor, deltaSnapshots(pinia));
   void checkListStore.fetchCounts();
 }
 
 /**
- * One cursor-walk: pull from the persisted cursor and apply until the delta is
+ * One cursor-walk: pull from the cursor of this tab and apply until the delta is
  * empty. Returns whether the pull reached the server and converged — `false`
  * means an offline / error attempt (the caller's last-synced clock must not
  * advance). "Already caught up" counts as a successful sync.
@@ -406,7 +443,7 @@ async function rebuildFromFull(pinia: Pinia, res: ChangesResponseType): Promise<
 async function pullAndApply(pinia: Pinia, opts?: { sinceSeq?: number }): Promise<boolean> {
   const { $checkapi } = useNuxtApp();
   const checkListStore = useCheckListsStore(pinia);
-  let since = await readCursor();
+  let since = tabCursor ?? (await readCursor());
 
   // Poke skip (§9b): the poke carries the server's high-water mark; if it is not
   // ahead of our cursor we are already caught up — no request needed.
@@ -420,28 +457,33 @@ async function pullAndApply(pinia: Pinia, opts?: { sinceSeq?: number }): Promise
     // but never a card whose `create` op is still queued in the outbox: the
     // server doesn't know it yet, so it would come back in
     // `removed_checklist_ids` and we would delete our own optimistic card.
+    // Cards with a queued delete count as known: the server ships accessible cards that
+    // are missing here, and these are missing on purpose.
     const pendingCreates = useOutbox().queuedCreateIds("checklist");
-    const known = checkListStore.checkLists
-      .map((c) => c.id)
-      .filter((id) => !pendingCreates.has(id))
-      .join(",");
+    const known = [
+      ...checkListStore.checkLists.map((c) => c.id).filter((id) => !pendingCreates.has(id)),
+      ...useOutbox().queuedDeleteIds("checklist"),
+    ].join(",");
     let res: ChangesResponseType;
     try {
       res = (await $checkapi("/api/changes", {
         method: "get",
-        query: { since, ...(known ? { known } : {}) },
+        query: { since, ...(since > 0 || known ? { known } : {}) },
         // We own the outcome (best-effort background pull) — no generic toast.
         skipErrorToast: true,
       })) as ChangesResponseType;
     } catch (err) {
-      // Offline / server error — the stored cursor stands; retried on the next
+      // Offline / server error — the cursor stands; retried on the next
       // boot, poke, or reconnect.
       console.warn("[localFirst] delta pull failed", err);
       return false;
     }
 
+    const changedLabelIds = [...res.labels.map((l) => l.id), ...res.label_tombstones];
+
     if (res.full_resync) {
       await rebuildFromFull(pinia, res);
+      if (changedLabelIds.length) emitLabelsChanged(changedLabelIds);
       return true;
     }
 
@@ -449,6 +491,7 @@ async function pullAndApply(pinia: Pinia, opts?: { sinceSeq?: number }): Promise
     // delta for another field of a row with a pending local edit doesn't revert it.
     const guard = combineGuards(defaultEditGuard, useOutbox().fieldGuard());
     const summary = mergeDelta(deltaTarget(pinia), res, guard);
+    tabCursor = res.next_cursor;
     // Surface concurrent edits (the local value was kept; LWW converges on drain).
     for (const c of summary.conflicts) {
       emitSyncNotice({ type: "conflict", entity: c.kind, id: c.id, field: c.field });
@@ -465,7 +508,8 @@ async function pullAndApply(pinia: Pinia, opts?: { sinceSeq?: number }): Promise
       (clId) => !itemStore.checklistWasFullLoadedOnce[clId]
     );
     if (previewTouched.length) schedulePreviewCountsRefresh(pinia, previewTouched);
-    await writeCursor(res.next_cursor);
+    await writeCursor(res.next_cursor, deltaSnapshots(pinia));
+    if (changedLabelIds.length) emitLabelsChanged(changedLabelIds);
 
     // Converged: the delta is empty and the cursor didn't advance past where we
     // started this page.
@@ -476,6 +520,108 @@ async function pullAndApply(pinia: Pinia, opts?: { sinceSeq?: number }): Promise
   // Ran the page bound without converging (write storm) — still a real,
   // server-reaching pull, so count it as synced; the next trigger catches up.
   return true;
+}
+
+/** Cards whose local state is known to be wrong although the server has no change to
+ *  report. Read again after the next pull that gets through. */
+const cardsToReload = new Set<string>();
+/** The same for the items of a card. */
+const itemsToReload = new Set<string>();
+
+/** Read the items of a card again after the next pull at which no write of the card is
+ *  queued. */
+export function markItemsForReload(checkListId: string): void {
+  itemsToReload.add(checkListId);
+}
+
+export function hasItemsToReload(): boolean {
+  return itemsToReload.size > 0;
+}
+
+/** @returns false when the items of a card could not be read; tried again with the next pull. */
+async function reloadMarkedItems(pinia: Pinia): Promise<boolean> {
+  const store = useCheckListsItemStore(pinia);
+  // The server does not have a queued write yet, its answer would undo it here. The mark
+  // stays, and the pull after the queue is empty takes care of it.
+  const hasQueuedWrites = (id: string) => useOutbox().pendingCardIds.value.has(id);
+  for (const id of [...itemsToReload]) {
+    if (hasQueuedWrites(id)) continue;
+    // Not on this device (any more). What is loaded later is fresh.
+    if (id in store.checkListsItems) {
+      try {
+        if (store.checklistWasFullLoadedOnce[id]) {
+          const { $checkapi } = useNuxtApp();
+          const page: CheckListItemsPageType = await $checkapi("/api/checklist/{checklist_id}/item", {
+            method: "get",
+            path: { checklist_id: id },
+            query: { limit: 999999 },
+            skipErrorToast: true,
+          });
+          if (hasQueuedWrites(id)) continue;
+          if (id in store.checkListsItems) {
+            const items = mergeAllItems(store.checkListsItems[id]!, page.items, defaultEditGuard);
+            store.checkListsItems[id] = items;
+            const { total, checked, unchecked } = countItems(items);
+            store.total_backend_count_per_checklist[id] = total;
+            store.total_backend_count_checked_per_checklist[id] = checked;
+            store.total_backend_count_unchecked_per_checklist[id] = unchecked;
+          }
+        } else {
+          await store.fetchMultipleChecklistsItemsPreview([id], null, true);
+        }
+      } catch (err) {
+        // A card that is gone by now leaves with the delta.
+        if (![403, 404, 410].includes(httpStatusOf(err) ?? 0)) return false;
+      }
+    }
+    itemsToReload.delete(id);
+  }
+  return true;
+}
+
+/** @returns false when a card could not be read; it is tried again with the next pull. */
+async function reloadMarkedCards(pinia: Pinia): Promise<boolean> {
+  const store = useCheckListsStore(pinia);
+  const listsWith = (id: string) =>
+    [store.checkLists, store.searchResults ?? []].filter((l) => l.some((c) => c.id === id));
+  for (const id of [...cardsToReload]) {
+    if (listsWith(id).length) {
+      const { $checkapi } = useNuxtApp();
+      let card: CheckListType;
+      try {
+        card = await $checkapi("/api/checklist/{checklist_id}", {
+          method: "get",
+          path: { checklist_id: id },
+          skipErrorToast: true,
+        });
+      } catch (err) {
+        // A card that is gone by now leaves with the delta.
+        if (![403, 404, 410].includes(httpStatusOf(err) ?? 0)) return false;
+        cardsToReload.delete(id);
+        continue;
+      }
+      const guard = combineGuards(defaultEditGuard, useOutbox().fieldGuard());
+      // Looked up again: the store may have replaced its lists meanwhile.
+      for (const checkLists of listsWith(id)) {
+        const delta = { checklists: [card] } as ChangesResponseType;
+        const { cardLevelChanged } = mergeDelta({ checkLists, items: {}, labels: [] }, delta, guard);
+        if (cardLevelChanged) scheduleCountsRefresh(pinia);
+      }
+    }
+    cardsToReload.delete(id);
+  }
+  return true;
+}
+
+/**
+ * Catch up and read one card again, for a queued write the server refused: nothing
+ * changed there, so no delta would take the optimistic change back. Goes through the
+ * same queue as the pulls, so an older answer never overwrites a newer one. Fields with
+ * a queued write keep their local value.
+ */
+export function reloadCard(pinia: Pinia, checkListId: string): Promise<boolean> {
+  cardsToReload.add(checkListId);
+  return applyDelta(pinia);
 }
 
 /**
@@ -497,7 +643,7 @@ export function applyDelta(pinia: Pinia, opts?: { sinceSeq?: number }): Promise<
       beginSync();
       let ok = false;
       try {
-        ok = await pullAndApply(pinia, opts);
+        ok = (await pullAndApply(pinia, opts)) && (await reloadMarkedCards(pinia)) && (await reloadMarkedItems(pinia));
       } finally {
         endSync(ok);
       }
@@ -513,7 +659,7 @@ export function applyDelta(pinia: Pinia, opts?: { sinceSeq?: number }): Promise<
 
 /**
  * Boot delta pull (called from pages/index.vue after hydration). Now the real
- * apply path (WI-10): advances from the persisted cursor and folds the delta
+ * apply path (WI-10): advances from the cursor of this tab and folds the delta
  * into the stores. Kept as a named wrapper so the boot call site reads clearly.
  */
 export async function runBackgroundSync(pinia: Pinia): Promise<void> {

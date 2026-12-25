@@ -22,7 +22,7 @@
       />
       <USelect
         v-model="level"
-        :items="LEVEL_OPTIONS"
+        :items="SHARE_LEVELS"
         class="w-28"
         data-testid="share-add-level"
       />
@@ -70,22 +70,14 @@ import { nextTick, ref, watch } from "vue";
 import { useDebounceFn } from "@vueuse/core";
 import { useShareStore } from "@/stores/share";
 import { useUserStore } from "@/stores/user";
+import { useShareTarget, type ShareTarget } from "@/composables/useShareTarget";
+import { SHARE_LEVELS } from "@/utils/shareLevels";
 
-const props = defineProps({
-  checkListId: {
-    type: String,
-    required: true,
-  },
-});
-
-const LEVEL_OPTIONS = [
-  { label: "View", value: "view" },
-  { label: "Check", value: "check" },
-  { label: "Edit", value: "edit" },
-] as const;
+const props = defineProps<{ target: ShareTarget }>();
 
 const shareStore = useShareStore();
 const userStore = useUserStore();
+const { noun, ownerId, people, upsertShare } = useShareTarget(() => props.target);
 const toast = useToast();
 
 const form = ref<HTMLFormElement | null>(null);
@@ -118,13 +110,13 @@ const results = ref<UserSearchResult[]>([]);
 const searching = ref(false);
 const addingId = ref<string | null>(null);
 
-// Hide users who are already collaborators, the current user, and the owner.
+// Hide users who already have a share, the current user, and the owner. Somebody who sees
+// a card only through a shared label can still get a share of their own.
 function filterCandidates(users: UserSearchResult[]): UserSearchResult[] {
-  const existing = new Set(shareStore.sharesFor(props.checkListId).map((s) => s.user_id));
+  const existing = new Set(people.value.map((s) => s.user_id));
   const myId = userStore.myId;
-  const ownerId = useCheckListsStore().get(props.checkListId)?.owner_id;
   return users.filter(
-    (u) => u.id !== myId && u.id !== ownerId && !existing.has(u.id)
+    (u) => u.id !== myId && u.id !== ownerId.value && !existing.has(u.id)
   );
 }
 
@@ -153,7 +145,7 @@ watch(query, (q) => {
 async function add(user: UserSearchResult) {
   addingId.value = user.id;
   try {
-    await shareStore.upsertShare(props.checkListId, user.id, level.value);
+    await upsertShare(user.id, level.value);
     toast.add({
       title: `Shared with ${user.display_name || user.user_name || "user"}`,
       color: "success",
@@ -168,7 +160,7 @@ async function add(user: UserSearchResult) {
     const status = (err as any)?.statusCode ?? (err as any)?.response?.status;
     const title =
       status === 400
-        ? "The owner already has full access to this list"
+        ? `The owner already has full access to this ${noun.value}`
         : status === 404
         ? "That user could not be found"
         : "Could not share with this user";

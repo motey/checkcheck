@@ -13,7 +13,7 @@
         @add-item-after="addItemAfter" @delete-item="deleteItem" @accept-suggestion="acceptSuggestion"></CheckListItem>
     </template>
     <template #add>
-      <CheckListItemCollectionAddNewButton :parentCheckList="parentCheckList" @add-item="addItemAtEnd">
+      <CheckListItemCollectionAddNewButton :parentCheckList="parentCheckList" @add-item="addItemAtEnd" @add-heading="addHeadingAtEnd">
       </CheckListItemCollectionAddNewButton>
     </template>
   </CardPartsItemList>
@@ -26,10 +26,11 @@
 // create/delete/uncheck-suggestion choreography and the reorder write stay here.
 import { ref } from 'vue';
 import { useCheckListsItemStore } from "@/stores/checklist_item";
-import { itemRows, planAddAfter, planIndent, planOutdent, planTakeSlot } from "@/utils/itemTree";
+import { isHeading, itemRows, planAddAfter, planAddFirst, planIndent, planOutdent, planTakeSlot } from "@/utils/itemTree";
 import type { PropType } from "vue";
 
 const checkListsItemStore = useCheckListsItemStore();
+const toast = useToast();
 
 const props = defineProps({
   parentCheckList: { type: Object as PropType<CheckListType>, required: true },
@@ -45,9 +46,15 @@ const rows = computed(() => itemRows(allItems(), props.filterCheckedItems, props
 // The shared list tracks the row components; ask it to move focus by item id.
 const itemList = ref<{ focusItem: (id: string) => void } | null>(null);
 
-// Enter on an item textarea: insert a new item right below it and focus it.
+// Enter on an item textarea: insert a new item right below it and focus it. On a
+// heading (also its "+" button) that is the first item of the section.
 async function addItemAfter(afterItemId: string) {
-  const position = planAddAfter(allItems(), afterItemId);
+  let position = planAddAfter(allItems(), afterItemId);
+  if (allItems().some((it) => it.id === afterItemId && isHeading(it))) {
+    const first = planAddFirst(allItems(), afterItemId)!;
+    position = first.position;
+    await checkListsItemStore.applyPositions(props.parentCheckList.id, first.writes);
+  }
   if (!position) return;
   const created = await checkListsItemStore.create(props.parentCheckList.id, {
     position,
@@ -68,6 +75,14 @@ function outdentItem(itemId: string) {
 // "Add new item" button: append an item to the end and focus its textarea.
 async function addItemAtEnd() {
   const created = await checkListsItemStore.create(props.parentCheckList.id);
+  await nextTick();
+  itemList.value?.focusItem(created.id);
+}
+
+async function addHeadingAtEnd() {
+  const created = await checkListsItemStore.create(props.parentCheckList.id, {
+    kind: "heading",
+  } as CheckListItemCreateType);
   await nextTick();
   itemList.value?.focusItem(created.id);
 }
@@ -108,7 +123,13 @@ async function deleteItem(itemId: string, focusPrev: boolean) {
 
 function onReorder(newOrder: CheckListItemType[], movedItem: CheckListItemType) {
   (async () => {
-    checkListsItemStore.reorderChecklistItems(props.parentCheckList.id, newOrder, movedItem);
+    const moved = await checkListsItemStore.reorderChecklistItems(props.parentCheckList.id, newOrder, movedItem);
+    if (moved) return;
+    toast.add({
+      title: "Section not moved",
+      description: "Not all items of this card are available offline. Try again when connected.",
+      color: "neutral",
+    });
   })();
 }
 </script>

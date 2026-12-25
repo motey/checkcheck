@@ -32,7 +32,15 @@ from checkcheckserver.model.label import (
     LabelCreate,
     LabelReadAPI,
 )
-from checkcheckserver.model.checklist_label import CheckListLabel, CheckListLabelCreate
+from checkcheckserver.model._base_model import naive_utc_now
+from checkcheckserver.model.checklist_label import CheckListLabel
+from checkcheckserver.model.label_share import LabelShareStatus
+from checkcheckserver.db.label_share import LabelShareCRUD
+from checkcheckserver.api.label_share_ops import require_may_attach, stage_end
+from checkcheckserver.api.label_share_reconcile import (
+    label_access_change,
+    notify_label_users,
+)
 from checkcheckserver.db.label import LabelCRUD
 from checkcheckserver.db.checklist_label import ChecklistLabelCRUD
 from checkcheckserver.db.checklist_position import CheckListPositionCRUD
@@ -86,7 +94,7 @@ async def _notify_label_change(
     label_id: uuid.UUID,
     user_id: uuid.UUID,
 ) -> None:
-    """Tell this user's other devices that a label-level change altered cards.
+    """Tell the devices of everybody who has the label that it changed.
 
     Renaming, recolouring or deleting a label changes the chips on every card the
     user attached it to, but those cards' own rows are untouched, so nothing at
@@ -100,8 +108,10 @@ async def _notify_label_change(
     ``checklist_label`` handler refreshes exactly those cards; each event carries
     the ``changes_available`` poke a local-first client actually acts on.
 
-    Pinned to this user: labels are a per-user layer, so a collaborator on a
-    shared card must not be told about (or shown) our label change.
+    Pinned to this user, the owner of the label: a collaborator on a shared card
+    must not be told about (or shown) our label change. Those the label is shared
+    with get one ``label`` event instead, and so does the owner if the label is on
+    none of their cards.
     """
     checklist_ids = await checklist_label_crud.list_checklist_ids_for_label(
         label_id=label_id, user_id=user_id
@@ -112,12 +122,39 @@ async def _notify_label_change(
             target_user_ids=[user_id],
             target_tokens=[],
         )
+    session = sync_crud.session
+    shares = await LabelShareCRUD(session).list_for_label(label_id)
+    others = {
+        share.user_id for share in shares if share.status == LabelShareStatus.accepted
+    }
+    await notify_label_users(
+        session, label_id, others if checklist_ids else others | {user_id}
+    )
+
+
+async def get_own_label(
+    label_crud: LabelCRUD, label_id: uuid.UUID, user_id: uuid.UUID
+) -> Label:
+    """Load a label (also a deleted one) for an action only its owner may do. 403 for
+    somebody it is shared with. For everybody else it reads as "does not exist": 404,
+    not 401, which would trip the session-expiry handling of the client."""
+    label = await label_crud.get(label_id, include_deleted=True)
+    if label is not None and label.owner_id == user_id:
+        return label
+    if label is not None:
+        share = await LabelShareCRUD(label_crud.session).get_one(label_id, user_id)
+        if share is not None and share.status == LabelShareStatus.accepted:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This label is shared with you. Only its owner can change it.",
+            )
+    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
 
 
 @fast_api_checklist_label_router.get(
     "/label",
     response_model=List[LabelReadAPI],
-    description=f"List all labels of the current user",
+    description="List all labels of the current user: own ones and accepted shared ones, in the user's own order.",
 )
 async def list_labels(
     label_crud: LabelCRUD = Depends(LabelCRUD.get_crud),
@@ -159,8 +196,9 @@ async def create_label(
             # Same owner, still live → replay. Return the existing label unchanged.
             return existing
     if label_create.sort_order is None:
-        max_label_order = await label_crud.get_max_sort_order(user_id=current_user.id)
-        label_create.sort_order = max_label_order + 10
+        label_create.sort_order = await LabelShareCRUD(
+            label_crud.session
+        ).next_sort_order(current_user.id)
 
     label = Label.model_validate(
         label_create.model_dump(exclude_unset=True) | {"owner_id": current_user.id}
@@ -184,16 +222,7 @@ async def update_label(
     sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
     current_user: User = Depends(get_current_user),
 ) -> LabelReadAPI:
-    existing_label: Label = await label_crud.get(
-        label_id,
-        raise_exception_if_none=HTTPException(status_code=status.HTTP_404_NOT_FOUND),
-        include_deleted=True,
-    )
-    if existing_label.owner_id != current_user.id:
-        # 404, not 401: labels are strictly per-user, so a foreign label reads as
-        # "does not exist" (no existence leak — matches add_label_to_checklist).
-        # 401 would additionally trip the client's global session-expiry handling.
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+    existing_label = await get_own_label(label_crud, label_id, current_user.id)
     if existing_label.deleted_at is not None:
         # Stale edit of a tombstoned label must not resurrect it (WI-2).
         raise HTTPException(
@@ -201,6 +230,9 @@ async def update_label(
             detail=f"Label '{label_id}' has been deleted.",
         )
     updated = await label_crud.update(id_=label_id, update_obj=label_update)
+    await LabelShareCRUD(label_crud.session).scope_labels_to_user(
+        [updated], current_user.id
+    )
     await _notify_label_change(
         sync_crud=sync_crud,
         checklist_label_crud=checklist_label_crud,
@@ -221,18 +253,20 @@ async def delete_label(
     sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
     current_user: User = Depends(get_current_user),
 ) -> LabelReadAPI:
-    existing_label: Label = await label_crud.get(
-        label_id,
-        raise_exception_if_none=HTTPException(status_code=status.HTTP_404_NOT_FOUND),
-        include_deleted=True,
-    )
-    if existing_label.owner_id != current_user.id:
-        # 404, not 401 — same reasoning as update_label above.
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+    existing_label = await get_own_label(label_crud, label_id, current_user.id)
     # Soft delete (WI-2). Idempotent: re-deleting an already-tombstoned label is a
     # no-op success so an outbox replay is safe. Chips referencing this label are
     # masked at read time (the CheckListLabel link rows are left in place).
-    await label_crud.soft_delete(id_=label_id)
+    if existing_label.deleted_at is None:
+        session = label_crud.session
+        shares = LabelShareCRUD(session)
+        async with label_access_change(session, label_id=label_id):
+            for share in await shares.list_for_label(label_id):
+                await stage_end(session, share)
+            for group_share in await shares.list_groups(label_id=label_id):
+                await session.delete(group_share)
+            existing_label.deleted_at = naive_utc_now()
+            session.add(existing_label)
     await _notify_label_change(
         sync_crud=sync_crud,
         checklist_label_crud=checklist_label_crud,
@@ -298,16 +332,28 @@ async def add_label_to_checklist(
         label_id,
         raise_exception_if_none=label_not_exist_exception,
     )
-    if existing_label.owner_id != current_user.id:
-        raise label_not_exist_exception
-
-    await checklist_label_crud.create(
-        CheckListLabelCreate(
-            checklist_id=checklist_id,
-            label_id=label_id,
-            user_id=current_user.id,
-        ),
-        exists_ok=True,
+    session = label_crud.session
+    link_key = (checklist_id, label_id, current_user.id)
+    async with label_access_change(session, checklist_ids=[checklist_id]):
+        # Inside the block, so the share cannot end between the check and the write.
+        if existing_label.owner_id != current_user.id:
+            share = await LabelShareCRUD(session).get_one(label_id, current_user.id)
+            if share is None or share.status != LabelShareStatus.accepted:
+                raise label_not_exist_exception
+        # An existing link is a replay, also where a new one would be refused by now.
+        if await session.get(CheckListLabel, link_key) is None:
+            await require_may_attach(
+                session, existing_label, checklist_access.checklist, current_user.id
+            )
+            session.add(
+                CheckListLabel(
+                    checklist_id=checklist_id,
+                    label_id=label_id,
+                    user_id=current_user.id,
+                )
+            )
+    await LabelShareCRUD(session).scope_labels_to_user(
+        [existing_label], current_user.id
     )
     await sync_crud.create(SyncNotification(cl_id=checklist_id, upd_prop="checklist_label"))
     return existing_label
@@ -330,11 +376,25 @@ async def remove_label_from_checklist(
     sync_crud: SyncNotifiationCRUD = Depends(SyncNotifiationCRUD.get_crud),
     current_user: User = Depends(get_current_user),
 ):
-    await checklist_label_crud.delete(
-        checklist_id=checklist_access.checklist.id,
-        label_id=label_id,
-        user_id=current_user.id,
-    )
+    checklist = checklist_access.checklist
+    session = label_crud.session
+    async with label_access_change(session, checklist_ids=[checklist.id]):
+        own_link = await session.get(
+            CheckListLabel, (checklist.id, label_id, current_user.id)
+        )
+        if own_link is None and any(
+            label.id == label_id
+            for label in await checklist_label_crud.list_labels_for_user(
+                checklist_id=checklist.id, user_id=current_user.id
+            )
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the owner of the card can remove it from this shared label.",
+            )
+        await checklist_label_crud.delete(
+            checklist_id=checklist.id, label_id=label_id, user_id=current_user.id
+        )
     # The link row is HARD-deleted (WI-2 kept checklist_label untombstoned), so
     # the detach itself leaves no server_seq trace and the delta feed would never
     # re-emit the card — an offline device would keep the stale chip forever.

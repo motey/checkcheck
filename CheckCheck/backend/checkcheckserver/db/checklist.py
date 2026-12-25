@@ -37,6 +37,7 @@ from checkcheckserver.model.checklist_collaborator import (
     ShareStatus,
 )
 from checkcheckserver.db._base_crud import create_crud_base
+from checkcheckserver.db.label_share import visible_link
 from checkcheckserver.api.paginator import QueryParamsInterface
 from checkcheckserver.model.checklist_position import CheckListPosition
 from checkcheckserver.model.checklist import CheckListApi, CheckListApiWithSubObj
@@ -128,6 +129,20 @@ class CheckListCRUD(
             and_(CheckList.owner_id == user_id, has_collaborator)
         )
 
+    @staticmethod
+    def _has_label(label_id: uuid.UUID, user_id: uuid.UUID):
+        """The card carries this label for this user."""
+        return (
+            select(CheckListLabel.checklist_id)
+            .where(
+                CheckListLabel.checklist_id == CheckList.id,
+                CheckListLabel.label_id == label_id,
+                visible_link(user_id),
+            )
+            .correlate(CheckList)
+            .exists()
+        )
+
     async def count(
         self,
         user_id: uuid.UUID,
@@ -143,9 +158,7 @@ class CheckListCRUD(
         query = self._add_user_has_access_query(query, user_id)
         query = self._add_shared_filter(query, user_id, shared)
         if label_id is not None:
-            query = query.join(CheckListLabel).where(
-                CheckListLabel.label_id == label_id
-            )
+            query = query.where(self._has_label(label_id, user_id))
         if search is not None:
             needle = f"%{search}%"
             item_match = (
@@ -176,43 +189,23 @@ class CheckListCRUD(
         """Per-label count of the caller's non-archived accessible cards, as one
         grouped query (avoids an N+1 count() per label for the sidebar badges).
 
-        Label assignments are per-user (``CheckListLabel`` carries ``user_id``),
-        so the link join is scoped to the caller — a collaborator's labels on a
-        shared card never leak into the caller's counts. Access + accepted-only
-        gating come from ``_add_user_has_access_query`` (owner-or-collaborator +
-        the CheckListPosition inner-join), matching the board's visibility.
+        Counts the chips the caller sees (``visible_link``), each card once, on the
+        cards of their board.
         """
-        query = select(CheckListLabel.label_id, func.count()).select_from(CheckList)
+        query = select(
+            CheckListLabel.label_id, func.count(func.distinct(CheckList.id))
+        ).select_from(CheckList)
         query = query.where(CheckListPosition.archived == False)
         query = self._add_user_has_access_query(query, user_id)
         query = query.join(
             CheckListLabel,
             onclause=and_(
-                CheckListLabel.checklist_id == CheckList.id,
-                CheckListLabel.user_id == user_id,
+                CheckListLabel.checklist_id == CheckList.id, visible_link(user_id)
             ),
         )
         query = query.group_by(CheckListLabel.label_id)
         results = await self.session.exec(statement=query)
         return {label_id: count for label_id, count in results.all()}
-
-    async def set_owner(
-        self,
-        checklist_id: uuid.UUID,
-        new_owner_id: uuid.UUID,
-        raise_exception_if_none: Exception = None,
-    ) -> CheckList:
-        """Transfer ownership. ``owner_id`` is intentionally not part of
-        ``CheckListUpdate`` (clients must not reassign owners via PATCH), so this
-        is a dedicated method."""
-        checklist = await self.get(
-            id_=checklist_id, raise_exception_if_none=raise_exception_if_none
-        )
-        checklist.owner_id = new_owner_id
-        self.session.add(checklist)
-        await self.session.commit()
-        await self.session.refresh(checklist)
-        return checklist
 
     async def list_changed_checklist_ids_for_user(
         self,
@@ -366,9 +359,7 @@ class CheckListCRUD(
         if archived is not None:
             query = query.where(CheckListPosition.archived == archived)
         if label_id is not None:
-            query = query.join(CheckListLabel).where(
-                CheckListLabel.label_id == label_id
-            )
+            query = query.where(self._has_label(label_id, user_id))
         if search is not None:
             needle = f"%{search}%"
             item_match = (

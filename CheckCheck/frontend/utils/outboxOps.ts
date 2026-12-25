@@ -27,6 +27,8 @@ const ITEMS_SORT_BY_NAME_PATH = "/api/checklist/{checklist_id}/items/sort-by-nam
 const ITEMS_REMOVE_DUPLICATES_PATH = "/api/checklist/{checklist_id}/items/remove-duplicates";
 
 const ITEMS_SET_CHECKED_PATH = "/api/checklist/{checklist_id}/items/set-checked";
+const ITEMS_SET_KIND_PATH = "/api/checklist/{checklist_id}/items/set-kind";
+const ITEMS_DELETE_SECTION_PATH = "/api/checklist/{checklist_id}/items/delete-section";
 const ITEMS_SET_POSITIONS_PATH = "/api/checklist/{checklist_id}/items/set-positions";
 
 const CHECKLIST_COLLECTION_PATH = "/api/checklist";
@@ -130,6 +132,8 @@ export function fractionalIndicesBetween(
 /** Body for a client-generated item create — carries the client `id` (protocol §8). */
 export interface ItemCreateOpBody {
   text?: string | null;
+  kind?: "item" | "heading";
+  collapsed?: boolean;
   position?: { index: number; indentation?: number | null };
   state?: { checked?: boolean };
 }
@@ -156,11 +160,11 @@ export function itemCreateOp(
   };
 }
 
-/** `PATCH /api/checklist/{id}/item/{itemId}` — content edit (text). Replay-safe LWW. */
+/** `PATCH /api/checklist/{id}/item/{itemId}` — text, or folding a section. Replay-safe LWW. */
 export function itemUpdateOp(
   checkListId: string,
   itemId: string,
-  body: { text?: string | null }
+  body: { text?: string | null; collapsed?: boolean }
 ): OutboxOpInput {
   return {
     entityType: "item",
@@ -271,28 +275,34 @@ function bulkItemsOp(
   };
 }
 
+/** Limits a bulk op to one section. If its heading is gone by then, nothing happens. */
+function sectionBody(sectionId?: string): Record<string, unknown> | undefined {
+  return sectionId ? { section_id: sectionId } : undefined;
+}
+
 /**
  * `POST /api/checklist/{id}/items/uncheck-all` — uncheck every checked item of the
- * card in one server-side operation. Idempotent on replay (nothing left to
- * uncheck). Append-only in the outbox (see `OutboxOpKind`).
+ * card (or of one section) in one server-side operation. Idempotent on replay (nothing left to
+ * uncheck). Append-only in the outbox (see `OutboxOpKind`). `itemIds` are the loaded
+ * items it changes, see `OutboxOp.itemIds`.
  */
-export function itemsUncheckAllOp(checkListId: string): OutboxOpInput {
-  return bulkItemsOp(checkListId, "bulk_uncheck", ITEMS_UNCHECK_ALL_PATH);
+export function itemsUncheckAllOp(checkListId: string, sectionId?: string, itemIds?: string[]): OutboxOpInput {
+  return { ...bulkItemsOp(checkListId, "bulk_uncheck", ITEMS_UNCHECK_ALL_PATH, sectionBody(sectionId)), itemIds };
 }
 
 /** `POST /api/checklist/{id}/items/check-all`: the counterpart of uncheck-all. */
-export function itemsCheckAllOp(checkListId: string): OutboxOpInput {
-  return bulkItemsOp(checkListId, "bulk_check", ITEMS_CHECK_ALL_PATH);
+export function itemsCheckAllOp(checkListId: string, sectionId?: string, itemIds?: string[]): OutboxOpInput {
+  return { ...bulkItemsOp(checkListId, "bulk_check", ITEMS_CHECK_ALL_PATH, sectionBody(sectionId)), itemIds };
 }
 
 /**
  * `POST /api/checklist/{id}/items/delete-checked` — soft-delete every checked item
- * of the card in one server-side operation. Idempotent on replay
+ * of the card (or of one section) in one server-side operation. Idempotent on replay
  * (already-tombstoned items are skipped; "delete whatever is checked now"
  * semantics). Append-only in the outbox (see `OutboxOpKind`).
  */
-export function itemsDeleteCheckedOp(checkListId: string): OutboxOpInput {
-  return bulkItemsOp(checkListId, "bulk_delete_checked", ITEMS_DELETE_CHECKED_PATH);
+export function itemsDeleteCheckedOp(checkListId: string, sectionId?: string): OutboxOpInput {
+  return bulkItemsOp(checkListId, "bulk_delete_checked", ITEMS_DELETE_CHECKED_PATH, sectionBody(sectionId));
 }
 
 /**
@@ -332,6 +342,29 @@ export function itemsSetPositionsOp(
   items: ReadonlyArray<{ id: string; index?: number; indentation?: number }>
 ): OutboxOpInput {
   return bulkItemsOp(checkListId, "bulk_set_positions", ITEMS_SET_POSITIONS_PATH, { items: [...items] });
+}
+
+/**
+ * `POST /api/checklist/{id}/items/set-kind`: turn an item into a heading or back. A
+ * bulk op, not a field of the item update, because it also changes the levels of the
+ * items below, so its place among the other queued writes matters.
+ */
+export function itemsSetKindOp(
+  checkListId: string,
+  itemId: string,
+  kind: "item" | "heading",
+  text?: string
+): OutboxOpInput {
+  return bulkItemsOp(checkListId, "bulk_set_kind", ITEMS_SET_KIND_PATH, {
+    item_id: itemId,
+    kind,
+    ...(text === undefined ? {} : { text }),
+  });
+}
+
+/** `POST /api/checklist/{id}/items/delete-section`: a heading and all items below it. */
+export function itemsDeleteSectionOp(checkListId: string, sectionId: string): OutboxOpInput {
+  return bulkItemsOp(checkListId, "bulk_delete_section", ITEMS_DELETE_SECTION_PATH, sectionBody(sectionId));
 }
 
 // ── Checklist outbox-op builders (WI-9) ──────────────────────────────────────

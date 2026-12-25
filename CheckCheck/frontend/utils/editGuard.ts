@@ -31,6 +31,8 @@ export type EditGuardField =
   | "text"
   | "color_id"
   | "labels"
+  | "kind"
+  | "collapsed"
   | "state.checked"
   | "position.index"
   | "position.indentation"

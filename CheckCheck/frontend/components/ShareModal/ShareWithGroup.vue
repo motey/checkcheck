@@ -11,7 +11,7 @@
       />
       <USelect
         v-model="level"
-        :items="LEVEL_OPTIONS"
+        :items="SHARE_LEVELS"
         class="w-28"
         data-testid="share-group-level"
       />
@@ -25,7 +25,7 @@
       />
     </div>
     <p v-if="groupOptions.length === 0" class="text-xs text-muted">
-      All of your groups are already shared with this list.
+      All of your groups are already shared with this {{ noun }}.
     </p>
   </div>
 </template>
@@ -33,29 +33,19 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { useShareStore } from "@/stores/share";
+import { useShareTarget, type ShareTarget } from "@/composables/useShareTarget";
+import { SHARE_LEVELS } from "@/utils/shareLevels";
 
-const props = defineProps({
-  checkListId: {
-    type: String,
-    required: true,
-  },
-});
-
-const LEVEL_OPTIONS = [
-  { label: "View", value: "view" },
-  { label: "Check", value: "check" },
-  { label: "Edit", value: "edit" },
-] as const;
+const props = defineProps<{ target: ShareTarget }>();
 
 const shareStore = useShareStore();
 const toast = useToast();
+const { noun, groups, upsertGroupShare } = useShareTarget(() => props.target);
 
-// Offer only groups not already shared with this list (mirrors how the people
+// Offer only groups not already shared with this target (mirrors how the people
 // picker hides existing collaborators) — the list below handles the rest.
 const groupOptions = computed(() => {
-  const already = new Set(
-    shareStore.groupSharesFor(props.checkListId).map((g) => g.group)
-  );
+  const already = new Set(groups.value.map((g) => g.group));
   return (shareStore.myGroups ?? [])
     .filter((g) => !already.has(g))
     .map((g) => ({ label: g, value: g }));
@@ -69,11 +59,7 @@ async function share() {
   if (!group.value) return;
   sharing.value = true;
   try {
-    const res = await shareStore.upsertGroupShare(
-      props.checkListId,
-      group.value,
-      level.value
-    );
+    const res = await upsertGroupShare(group.value, level.value);
     toast.add({
       title: `Shared with “${res.group}”`,
       description: `${res.added} added, ${res.skipped} already had access (of ${res.total_members}).`,

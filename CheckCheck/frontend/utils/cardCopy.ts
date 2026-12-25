@@ -23,7 +23,8 @@
 
 import { Decimal } from "decimal.js";
 import { fractionalIndexBetween } from "@/utils/outboxOps";
-import { buildItemTree } from "@/utils/itemTree";
+import { buildItemTree, isHeading } from "@/utils/itemTree";
+import { labelsForCopy } from "@/utils/labelRules";
 
 export type CardCopyMode = "duplicate" | "move_checked";
 
@@ -86,14 +87,19 @@ export interface CardCopyPlan {
  * the stores and enqueues the op.
  *
  * Duplicate: every loaded item, unchecked. Move: only the checked loaded items,
- * still checked (they leave the source). A checked subitem whose item stays behind
+ * still checked (they leave the source), plus copies of the headings of their sections. A checked subitem whose item stays behind
  * becomes a normal item.
  */
 export function planCardCopy(mode: CardCopyMode, source: CardCopySource, opts: CardCopyOptions): CardCopyPlan {
   const moving = mode === "move_checked";
-  const picked = moving ? source.items.filter((it) => it.state.checked) : [...source.items];
-  const pickedIds = new Set(picked.map((it) => it.id));
-  const parentIds = new Map(buildItemTree(source.items).map((n) => [n.item.id, n.parent?.id]));
+  const tree = buildItemTree(source.items);
+  const checked = tree.filter((n) => n.item.state.checked && !isHeading(n.item));
+  const pickedIds = new Set(checked.map((n) => n.item.id));
+  const headingIds = new Set(checked.map((n) => n.heading?.id));
+  const picked = moving
+    ? source.items.filter((it) => pickedIds.has(it.id) || headingIds.has(it.id))
+    : [...source.items];
+  const parentIds = new Map(tree.map((n) => [n.item.id, n.parent?.id]));
   const indentationOf = (src: CheckListItemType) =>
     moving ? (pickedIds.has(parentIds.get(src.id) ?? "") ? 1 : 0) : src.position.indentation;
   const itemIds: Record<string, string> = {};
@@ -104,13 +110,15 @@ export function planCardCopy(mode: CardCopyMode, source: CardCopySource, opts: C
       id,
       checklist_id: opts.newId,
       text: src.text,
+      kind: src.kind ?? "item",
+      collapsed: !moving && !!src.collapsed,
       updated_at: opts.now,
       position: {
         index: src.position.index,
         indentation: indentationOf(src),
         updated_at: opts.now,
       },
-      state: { checked: moving, updated_at: opts.now },
+      state: { checked: moving && !isHeading(src), updated_at: opts.now },
     };
   });
   items.sort((a, b) => a.position.index - b.position.index);
@@ -139,9 +147,8 @@ export function planCardCopy(mode: CardCopyMode, source: CardCopySource, opts: C
       checked_items_collapsed: false,
       updated_at: opts.now,
     },
-    // The board holds the caller's own labels per card, which is exactly what
-    // the server copies.
-    labels: [...(src.labels ?? [])],
+    labels: labelsForCopy(src),
+    private_label_ids: [],
   } as CheckListType;
 
   return {

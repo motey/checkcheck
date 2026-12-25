@@ -3,7 +3,17 @@
 // two new op kinds. The store wiring has its own spec (cardCopyStore.spec.ts).
 import { describe, it, expect } from "vitest";
 import { planCardCopy, planCopyPlacement, suffixedName, type CardCopySource, type PlacementCard } from "@/utils/cardCopy";
-import { checklistDuplicateOp, checklistMoveCheckedOp, itemStateOp } from "@/utils/outboxOps";
+import {
+  checklistDuplicateOp,
+  checklistLabelAddOp,
+  checklistLabelRemoveOp,
+  checklistMoveCheckedOp,
+  checklistUpdateOp,
+  itemCreateOp,
+  itemDeleteOp,
+  itemStateOp,
+  itemUpdateOp,
+} from "@/utils/outboxOps";
 import {
   affectsSidebarCounts,
   coalesce,
@@ -260,6 +270,48 @@ describe("outbox rules for card copy ops", () => {
     const queue = [op(1, move())];
     const next = coalesce(queue, op(2, checklistDelete("src")));
     expect(next.map((o) => `${o.kind}:${o.entityId}`)).toEqual(["move_checked:new", "delete:src"]);
+  });
+
+  // Everything below: the server copies what the source contains when the op runs.
+  const createSource = () => ({ entityType: "checklist", entityId: "src", kind: "create", request: { method: "post", path: "/api/checklist" } }) as OutboxOpInput;
+  const kinds = (ops: OutboxOp[]) => ops.map((o) => `${o.kind}:${o.entityId}`);
+
+  it.each([["duplicate", dup], ["move_checked", move]] as const)(
+    "a new source card that is deleted after a %s is still sent, or the copy would be lost",
+    (kind, copy) => {
+      const queue = [op(1, createSource()), op(2, itemCreateOp("src", "a", { text: "a" } as any)), op(3, copy())];
+      expect(kinds(coalesce(queue, op(4, checklistDelete("src"))))).toEqual(["create:src", "create:a", `${kind}:new`, "delete:src"]);
+    }
+  );
+
+  it("a copy of a copy survives the delete of the one in the middle", () => {
+    const next = coalesce([op(1, dup()), op(2, checklistDuplicateOp("new", "third", {}))], op(3, checklistDelete("new")));
+    expect(kinds(next)).toEqual(["duplicate:new", "duplicate:third", "delete:new"]);
+  });
+
+  it("deleting a new item in the source after the copy keeps it in the copy", () => {
+    const queue = [op(1, itemCreateOp("src", "a", { text: "a" } as any)), op(2, dup())];
+    expect(kinds(coalesce(queue, op(3, itemDeleteOp("src", "a"))))).toEqual(["create:a", "duplicate:new", "delete:a"]);
+    // Only what the copy contains: an item added later still cancels out.
+    const later = [op(1, dup()), op(2, itemCreateOp("src", "a", { text: "a" } as any))];
+    expect(kinds(coalesce(later, op(3, itemDeleteOp("src", "a"))))).toEqual(["duplicate:new"]);
+  });
+
+  it("edits of the source after the copy do not end up in the copy", () => {
+    const edits: Array<[OutboxOpInput, OutboxOpInput]> = [
+      [itemStateOp("src", "a", { checked: false }), itemStateOp("src", "a", { checked: true })],
+      [itemUpdateOp("src", "a", { text: "1" }), itemUpdateOp("src", "a", { text: "2" })],
+      [checklistUpdateOp("src", { name: "1" }), checklistUpdateOp("src", { name: "2" })],
+    ];
+    for (const [before, after] of edits) {
+      const next = coalesce([op(1, before), op(2, move())], op(3, after));
+      expect(next.map((o) => o.seq)).toEqual([1, 2, 3]);
+    }
+  });
+
+  it("a label taken off the source after the copy stays on the copy", () => {
+    const queue = [op(1, checklistLabelAddOp("src", "l")), op(2, dup())];
+    expect(coalesce(queue, op(3, checklistLabelRemoveOp("src", "l"))).map((o) => o.seq)).toEqual([1, 2, 3]);
   });
 
   it("light the pending badge on the new card, and on the source for a move", () => {

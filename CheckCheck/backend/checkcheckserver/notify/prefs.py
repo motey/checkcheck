@@ -147,13 +147,30 @@ class LockedPreferenceError(PreferenceError):
     """The request tried to change something the administrator has capped."""
 
 
+# Types without settings of their own: they follow the settings of another type, on
+# every level (NOTIFY_DISABLED_TYPES, the user's choice, NOTIFY_DEFAULT_MODES). To a
+# user a shared label is the same kind of event as a shared card, so whoever has
+# answered the question for cards is not asked again.
+_FOLLOWS: Dict[str, str] = {
+    NotificationType.label_shared.value: NotificationType.card_shared.value,
+    NotificationType.label_invited.value: NotificationType.card_invited.value,
+}
+
+
+def settings_type(type: str) -> str:
+    """The type whose settings apply to *type*, usually *type* itself."""
+    return _FOLLOWS.get(type, type)
+
+
 def known_types() -> List[str]:
-    """Every notification type the code knows about, in declaration order.
+    """Every notification type with settings of its own, in declaration order.
 
     Read from the enum at call time rather than frozen into a table, which is the
     other half of "a new type needs no migration".
     """
-    return [member.value for member in NotificationType]
+    return [
+        member.value for member in NotificationType if member.value not in _FOLLOWS
+    ]
 
 
 def known_channels() -> List[str]:
@@ -246,6 +263,7 @@ def resolve_mode(
     """
     config = config or Config()
     channel = PreferenceChannel(channel)
+    type = settings_type(type)
 
     if lock_reason(type, channel, config) is not None:
         return NotificationMode.off

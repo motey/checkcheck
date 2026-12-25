@@ -115,6 +115,11 @@ export function useAppRoute() {
     router.replace({ path: route.path, query });
   }
 
+  /** Go to the board filtered by a label only, from wherever the user is. */
+  function openLabelBoard(id: string) {
+    router.push({ path: "/", query: { label: id } });
+  }
+
   return {
     // readers
     cardId,
@@ -134,5 +139,6 @@ export function useAppRoute() {
     // filters
     setSearch,
     setLabelFilter,
+    openLabelBoard,
   };
 }

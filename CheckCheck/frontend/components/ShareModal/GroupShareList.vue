@@ -17,12 +17,12 @@
       <div class="flex items-center gap-1 shrink-0">
         <USelect
           :model-value="share.permission"
-          :items="LEVEL_OPTIONS"
+          :items="SHARE_LEVELS"
           size="xs"
           class="w-24"
           :disabled="busyGroup === share.group"
           data-testid="share-group-row-level"
-          @update:model-value="(v: SharePermission) => changeLevel(share, v)"
+          @update:model-value="(v) => changeLevel(share, v)"
         />
         <UButton
           icon="i-lucide-x"
@@ -40,26 +40,14 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
-import { useShareStore } from "@/stores/share";
+import { ref } from "vue";
+import { useShareTarget, type ShareTarget } from "@/composables/useShareTarget";
+import { SHARE_LEVELS } from "@/utils/shareLevels";
 
-const props = defineProps({
-  checkListId: {
-    type: String,
-    required: true,
-  },
-});
+const props = defineProps<{ target: ShareTarget }>();
 
-const LEVEL_OPTIONS = [
-  { label: "View", value: "view" },
-  { label: "Check", value: "check" },
-  { label: "Edit", value: "edit" },
-] as const;
-
-const shareStore = useShareStore();
 const toast = useToast();
-
-const groupShares = computed(() => shareStore.groupSharesFor(props.checkListId));
+const { groups: groupShares, upsertGroupShare, revokeGroupShare } = useShareTarget(() => props.target);
 
 const busyGroup = ref<string | null>(null);
 
@@ -68,7 +56,7 @@ async function changeLevel(share: GroupShareReadType, permission: SharePermissio
   busyGroup.value = share.group;
   try {
     // Re-sharing the same group at a new level re-levels its members (living).
-    await shareStore.upsertGroupShare(props.checkListId, share.group, permission);
+    await upsertGroupShare(share.group, permission);
   } catch {
     toast.add({ title: "Could not change group permission", color: "error" });
   } finally {
@@ -79,7 +67,7 @@ async function changeLevel(share: GroupShareReadType, permission: SharePermissio
 async function revoke(share: GroupShareReadType) {
   busyGroup.value = share.group;
   try {
-    await shareStore.revokeGroupShare(props.checkListId, share.group);
+    await revokeGroupShare(share.group);
     toast.add({ title: `Stopped sharing with “${share.group}”`, color: "success" });
   } catch {
     toast.add({ title: "Could not stop sharing with this group", color: "error" });

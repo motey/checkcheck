@@ -13,7 +13,7 @@
             <h2 class="text-lg font-semibold">Add items from text</h2>
             <p class="text-sm text-muted">
               Each line becomes one item. List markers like <code>-</code>, <code>*</code> or <code>1.</code> are
-              removed, and <code>- [x]</code> adds a checked item.
+              removed, <code>- [x]</code> adds a checked item, and <code># Drinks</code> adds a heading.
             </p>
           </div>
           <UButton
@@ -45,7 +45,7 @@
             <UButton color="neutral" variant="ghost" label="Cancel" @click.stop="open = false" />
             <UButton
               type="submit"
-              :label="items.length > 1 ? `Add ${items.length} items` : 'Add item'"
+              :label="addLabel"
               :disabled="!items.length"
               :loading="adding"
               data-testid="confirm-add-items"
@@ -79,10 +79,18 @@ const text = ref("");
 const adding = ref(false);
 const items = computed(() => parseItemsFromText(text.value));
 const countLabel = computed(() => {
-  const n = items.value.length;
-  if (!n) return "Paste or type a list, one item per line.";
+  const headings = items.value.filter((i) => i.kind === "heading").length;
+  const n = items.value.length - headings;
+  if (!items.value.length) return "Paste or type a list, one item per line.";
   const checked = items.value.filter((i) => i.checked).length;
-  return `${n} ${n === 1 ? "item" : "items"} will be added${checked ? `, ${checked} of them checked` : ""}.`;
+  return `${n} ${n === 1 ? "item" : "items"} will be added${checked ? `, ${checked} of them checked` : ""}${
+    headings ? `, under ${headings} ${headings === 1 ? "heading" : "headings"}` : ""
+  }.`;
+});
+
+const addLabel = computed(() => {
+  if (items.value.some((i) => i.kind === "heading")) return "Add all";
+  return items.value.length > 1 ? `Add ${items.value.length} items` : "Add item";
 });
 
 // Start empty every time; a cancelled draft is discarded.
@@ -102,11 +110,11 @@ const MOBILE_CONTENT_CLASS =
 async function add() {
   if (!items.value.length || adding.value) return;
   adding.value = true;
-  const count = items.value.length;
+  const count = items.value.filter((i) => i.kind !== "heading").length;
   try {
     await itemStore.createMany(props.checkListId, items.value);
     open.value = false;
-    toast.add({ title: `${count} ${count === 1 ? "item" : "items"} added`, color: "success" });
+    toast.add({ title: count ? `${count} ${count === 1 ? "item" : "items"} added` : "Headings added", color: "success" });
   } catch {
     toast.add({ title: "Could not add all items", color: "error" });
   } finally {

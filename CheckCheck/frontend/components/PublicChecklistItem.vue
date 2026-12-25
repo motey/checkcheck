@@ -12,6 +12,7 @@
       edit-mode
       :level="level"
       :can-indent="canIndent"
+      :counts="counts"
       :show-drag-handle="canEdit"
       @toggle="emit('toggle')"
       @update:text="onTextInput"
@@ -19,6 +20,11 @@
       @add-after="emit('add-after')"
       @indent="emit('indent')"
       @outdent="emit('outdent')"
+      @set-kind="(kind: ItemKind, text?: string) => emit('set-kind', kind, text)"
+      @set-collapsed="(collapsed: boolean) => emit('set-collapsed', collapsed)"
+      @check-section="(checked: boolean) => emit('section', checked ? 'check-all' : 'uncheck-all')"
+      @delete-checked="emit('section', 'delete-checked')"
+      @delete-section="emit('section', 'delete-section')"
     />
   </div>
 </template>
@@ -33,7 +39,8 @@
 import { ref } from "vue";
 import type { PropType } from "vue";
 import { useDebounceFn } from "@vueuse/core";
-import type { ItemLevel } from "@/utils/itemTree";
+import type { ItemKind, ItemLevel, SectionCounts } from "@/utils/itemTree";
+import type { PublicSectionAction } from "@/composables/usePublicCard";
 
 const props = defineProps({
   item: { type: Object as PropType<CheckListItemType>, required: true },
@@ -41,6 +48,7 @@ const props = defineProps({
   canEdit: { type: Boolean, default: false },
   level: { type: Number as PropType<ItemLevel>, default: 0 },
   canIndent: { type: Boolean, default: false },
+  counts: { type: Object as PropType<SectionCounts>, default: undefined },
 });
 
 const emit = defineEmits<{
@@ -50,6 +58,9 @@ const emit = defineEmits<{
   indent: [];
   outdent: [];
   "update-text": [string];
+  "set-kind": [kind: ItemKind, text?: string];
+  "set-collapsed": [boolean];
+  section: [PublicSectionAction];
 }>();
 
 const rowRef = ref();
@@ -62,11 +73,13 @@ defineExpose({ focusTextarea });
 // numbers around different write paths), so the PATCH is debounced here, with the
 // same 500ms / 3000ms maxWait the authed card uses.
 const debouncedUpdate = useDebounceFn((val: string) => {
-  if (!props.canEdit) return;
+  // Compared here and not when it is typed: a text that is back at the stored one must
+  // still replace the older one waiting in the debounce.
+  if (!props.canEdit || val === (props.item.text ?? "")) return;
   emit("update-text", val);
 }, 500, { maxWait: 3000 });
 
 function onTextInput(val: string) {
-  if (val !== (props.item.text ?? "")) debouncedUpdate(val);
+  debouncedUpdate(val);
 }
 </script>

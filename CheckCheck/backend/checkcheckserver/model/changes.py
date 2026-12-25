@@ -30,7 +30,8 @@ class ChangesResponse(BaseTable):
     items: List[CheckListItemRead]
     labels: List[LabelReadAPI]
 
-    # Removals. Tombstones are rows the caller could see that were soft-deleted;
+    # Removals. Tombstones are rows the caller could see that were soft-deleted, for
+    # labels also those that are no longer shared with the caller;
     # ``removed_checklist_ids`` are cards that dropped out of the caller's access
     # set (a revoked share) — computed by diffing the caller-supplied ``known``
     # ids against current access, since collaborator revoke is a hard delete.

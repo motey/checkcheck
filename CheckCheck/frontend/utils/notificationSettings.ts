@@ -118,7 +118,7 @@ const TYPE_WORDING: Record<string, { title: string; description: string }> = {
     // not make and cannot change, so spelling it out here would explain the
     // server's configuration rather than the notification.
     title: "A card is shared with me",
-    description: "Someone gives you access to one of their cards, or invites you to one.",
+    description: "Someone gives you access to one of their cards or labels, or invites you to one.",
   },
   card_invited: {
     title: "I am invited to a card",

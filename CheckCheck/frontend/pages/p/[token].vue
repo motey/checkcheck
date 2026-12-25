@@ -110,7 +110,6 @@
                 :collapsed="collapsed"
                 edit-mode
                 :checked-count="checkedItems.length"
-                :unchecked-count="uncheckedItems.length"
                 @toggle-collapsed="setCollapsed(!collapsed)"
               >
                 <template #unchecked>
@@ -136,18 +135,14 @@
                         @add-after="onAddAfter(item)"
                         @indent="indentItem(item, mainRows)"
                         @outdent="outdentItem(item)"
+                        :counts="counts[item.id]"
+                        @set-kind="(kind: ItemKind, text?: string) => setKind(item, kind, text)"
+                        @set-collapsed="(value: boolean) => setSectionCollapsed(item, value)"
+                        @section="(action: PublicSectionAction) => sectionAction(item, action)"
                       />
                     </template>
                     <template #add>
-                      <button
-                        type="button"
-                        class="flex items-center gap-1.5 py-1 w-full text-left rounded-md text-muted hover:text-default transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-inset"
-                        data-testid="public-add-item"
-                        @click="onAdd()"
-                      >
-                        <UIcon name="i-lucide-plus" class="flex-none size-5" />
-                        <span class="text-sm">Add new item</span>
-                      </button>
+                      <CardPartsAddRow testid-prefix="public-" @add-item="onAdd()" @add-heading="onAdd('heading')" />
                     </template>
                   </CardPartsItemList>
                 </template>
@@ -172,6 +167,7 @@
                         @add-after="onAddAfter(item)"
                         @indent="indentItem(item, checkedRows)"
                         @outdent="outdentItem(item)"
+                        @set-kind="(kind: ItemKind, text?: string) => setKind(item, kind, text)"
                       />
                     </template>
                   </CardPartsItemList>
@@ -214,9 +210,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useDebounceFn } from "@vueuse/core";
-import { usePublicCard } from "~/composables/usePublicCard";
+import { usePublicCard, type PublicSectionAction } from "~/composables/usePublicCard";
 import { isNoteOnlyCard } from "@/utils/cardLayout";
-import { itemRows } from "@/utils/itemTree";
+import { itemRows, type ItemKind } from "@/utils/itemTree";
 
 // Standalone, fully public viewer — no auth required. The `/p/<token>` route is a
 // capability URL; the page owns all 4xx handling (plugins/api.ts skips the global
@@ -238,8 +234,8 @@ const token = computed(() => String(route.params.token ?? ""));
 const {
   card,
   items,
-  uncheckedItems,
   checkedItems,
+  counts,
   collapsed,
   status,
   unlockError,
@@ -256,6 +252,9 @@ const {
   addItem,
   indentItem,
   outdentItem,
+  setKind,
+  setSectionCollapsed,
+  sectionAction,
   deleteItem,
   reorderItems,
   join,
@@ -354,8 +353,8 @@ watch(localText, (t) => {
 // ── Adding items (focus the new row, like the authed editor) ──────────────────
 const uncheckedList = ref<{ focusItem: (id: string) => void } | null>(null);
 
-async function onAdd() {
-  const created = await addItem();
+async function onAdd(kind: ItemKind = "item") {
+  const created = await addItem(undefined, kind);
   if (!created) return;
   await nextTick();
   uncheckedList.value?.focusItem(created.id);
