@@ -5,7 +5,7 @@ on [Keep a Changelog](https://keepachangelog.com/); dates are ISO-8601.
 
 ## [Unreleased]
 
-## [1.2.0-beta.1] - 2026-12-25
+## [1.2.0-beta.1] - 2026-12-26
 
 Labels can be shared, together with all the cards in them. Cards can be divided
 into sections with headings, and items can have subitems. There are two database
