@@ -79,41 +79,57 @@
         </div>
         <div v-else class="border-t my-2 mx-1" />
 
-        <UTooltip
-          v-for="label in labelStore.labels"
-          :key="label.id"
-          :text="[label.display_name, sharedHint(label)].filter(Boolean).join(', ')"
-          :disabled="!collapsed"
-          side="right"
-        >
-          <NuxtLink
-            :data-testid="`sidebar-label-filter-${label.id}`"
-            :to="labelLinkTo(label.id)"
-            class="relative flex items-center gap-3 px-2 py-1.5 rounded-lg text-sm transition-colors hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-default"
-            :class="route.query.label === label.id ? 'font-medium' : 'text-muted'"
-            :style="route.query.label === label.id ? labelRowStyle(label) : undefined"
+        <div v-for="label in labelStore.labels" :key="label.id" class="relative">
+          <UTooltip
+            :text="[label.display_name, sharedHint(label)].filter(Boolean).join(', ')"
+            :disabled="!collapsed"
+            side="right"
           >
-            <span
-              v-if="route.query.label === label.id"
-              class="absolute left-0 top-1/2 -translate-y-1/2 h-5 w-0.5 rounded-full"
-              :style="{ backgroundColor: labelColors(label).accent }"
-            />
-            <span class="shrink-0 size-4 rounded-full border" :style="labelDotStyle(label)" />
-            <span v-if="!collapsed" class="flex items-center gap-1.5 flex-1 min-w-0">
-              <span class="truncate">{{ label.display_name }}</span>
-              <UIcon
-                v-if="sharedHint(label)"
-                name="i-lucide-users"
-                class="shrink-0 size-3.5 opacity-70"
-                role="img"
-                :aria-label="sharedHint(label)!"
-                :title="sharedHint(label)!"
-                :data-testid="`sidebar-label-shared-${label.id}`"
+            <NuxtLink
+              :data-testid="`sidebar-label-filter-${label.id}`"
+              :to="labelLinkTo(label.id)"
+              class="relative flex items-center gap-3 px-2 py-1.5 rounded-lg text-sm transition-colors hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-default"
+              :class="route.query.label === label.id ? 'font-medium' : 'text-muted'"
+              :style="route.query.label === label.id ? labelRowStyle(label) : undefined"
+            >
+              <span
+                v-if="route.query.label === label.id"
+                class="absolute left-0 top-1/2 -translate-y-1/2 h-5 w-0.5 rounded-full"
+                :style="{ backgroundColor: labelColors(label).accent }"
               />
-            </span>
-            <span v-if="!collapsed && countBadge(counts?.labels?.[label.id])" :data-testid="`sidebar-count-label-${label.id}`" class="shrink-0 text-xs tabular-nums text-muted">{{ countBadge(counts?.labels?.[label.id]) }}</span>
-          </NuxtLink>
-        </UTooltip>
+              <span class="shrink-0 size-4 rounded-full border" :style="labelDotStyle(label)" />
+              <span v-if="!collapsed" class="flex items-center gap-1.5 flex-1 min-w-0">
+                <span class="truncate">{{ label.display_name }}</span>
+                <UIcon
+                  v-if="sharedHint(label) && !canShare(label)"
+                  name="i-lucide-users"
+                  class="shrink-0 size-3.5 opacity-70"
+                  role="img"
+                  :aria-label="sharedHint(label)!"
+                  :title="sharedHint(label)!"
+                  :data-testid="`sidebar-label-shared-${label.id}`"
+                />
+              </span>
+              <!-- Keeps the room for the share button below, which cannot be inside a link. -->
+              <span v-if="canShare(label)" class="shrink-0 w-6 -mx-2" />
+              <span v-if="canShare(label) && !countBadge(counts?.labels?.[label.id])" class="shrink-0 w-6" />
+              <span v-if="!collapsed && countBadge(counts?.labels?.[label.id])" :data-testid="`sidebar-count-label-${label.id}`" class="shrink-0 text-xs tabular-nums text-muted text-right" :class="{ 'w-6': canShare(label) }">{{ countBadge(counts?.labels?.[label.id]) }}</span>
+            </NuxtLink>
+          </UTooltip>
+          <button
+            v-if="canShare(label)"
+            type="button"
+            :data-testid="`sidebar-label-share-${label.id}`"
+            class="absolute inset-y-0 right-9 w-6 flex items-center justify-center rounded-md transition-colors enabled:hover:text-primary enabled:hover:bg-accented disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            :class="isSharedLabel(label) ? 'text-primary' : 'text-muted'"
+            :title="shareTitle(label)"
+            :aria-label="`${shareTitle(label)}: ${label.display_name ?? ''}`"
+            :disabled="!online"
+            @click="openShare(label)"
+          >
+            <UIcon :name="isSharedLabel(label) ? 'i-lucide-users' : 'i-lucide-user-plus'" class="size-4" />
+          </button>
+        </div>
       </template>
 
     </div>
@@ -224,8 +240,12 @@ import { useCheckListsColorSchemeStore } from "@/stores/color";
 import { useCheckListsStore } from "@/stores/checklist";
 import { usePublicConfigStore } from "@/stores/publicConfig";
 import { isSharedLabel } from "@/utils/labelRules";
+import { useConnectivity } from "@/composables/useConnectivity";
+import { ShareModalLabel } from "#components";
 
 const props = defineProps<{ collapsed?: boolean }>();
+// A dialog was opened from here: the drawer on phones has to make room for it.
+const emit = defineEmits<{ dialog: [] }>();
 
 const route = useRoute();
 const colorMode = useColorMode();
@@ -233,6 +253,8 @@ const labelStore = useCheckListsLabelStore();
 const colorStore = useCheckListsColorSchemeStore();
 const checkListStore = useCheckListsStore();
 const publicConfig = usePublicConfigStore();
+const { online } = useConnectivity();
+const shareModal = useOverlay().create(ShareModalLabel);
 
 // PWA install affordance — surfaces a native "Install app" prompt on Chromium
 // browsers (hidden everywhere the browser can't install; see usePwaInstall).
@@ -333,6 +355,20 @@ function sharedHint(label: LabelType): string | null {
   if (!publicConfig.sharingEnabled || !isSharedLabel(label)) return null;
   if ((label.my_permission ?? "owner") === "owner") return "shared by you";
   return `shared by ${label.owner_name ?? "somebody else"}`;
+}
+
+/** Only the owner shares a label. The collapsed rail has no room for the button. */
+function canShare(label: LabelType): boolean {
+  return !props.collapsed && publicConfig.sharingEnabled && (label.my_permission ?? "owner") === "owner";
+}
+
+function shareTitle(label: LabelType): string {
+  return isSharedLabel(label) ? "Shared. Manage who has access" : "Share this label";
+}
+
+function openShare(label: LabelType) {
+  emit("dialog");
+  shareModal.open({ labelId: label.id });
 }
 
 // Resolve a label's background + accent hexes for the current color mode, with a

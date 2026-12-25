@@ -20,7 +20,7 @@
             @click="open = false"
           />
         </div>
-        <SideMenuNav :collapsed="false" class="flex-1 min-h-0" />
+        <SideMenuNav :collapsed="false" class="flex-1 min-h-0" @dialog="open = false" />
       </div>
     </template>
   </UDrawer>

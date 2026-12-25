@@ -17,7 +17,7 @@ changes.
 - **Share a label with people and groups.** Everybody the label is shared with sees
   all cards in it, also the ones added later, so a "Family" label no longer means
   sharing every card one by one. The share button is next to the label in the
-  label editor. (Migration `0022`.)
+  sidebar and in the label editor. (Migration `0022`.)
   - Each person or group gets view, check or edit rights on the cards. With edit
     they can also add their own cards to the label, and the owner of the label can
     edit those. If a card is shared with somebody in several ways, the highest level

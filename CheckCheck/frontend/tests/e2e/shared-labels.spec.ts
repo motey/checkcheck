@@ -55,9 +55,12 @@ test.describe("shared labels", () => {
     const first = await card(page, `First-${tag}`, food.id);
     const user = await secondSession(browser);
 
-    // ── The owner shares the label in the label editor.
-    await page.goto("/?editlabels=true");
-    await page.getByTestId(`label-row-${food.id}`).getByTestId("label-share").click();
+    // ── The owner shares the label from the sidebar. The button is not part of the filter link.
+    await page.goto("/");
+    const shareButton = page.locator("aside").getByTestId(`sidebar-label-share-${food.id}`);
+    await expect(shareButton).toHaveAttribute("title", "Share this label");
+    await shareButton.click();
+    await expect(page).toHaveURL("/");
     const dialog = page.getByRole("dialog").filter({ hasText: "Share the label" });
     await expect(dialog.getByTestId("label-share-visible")).toHaveText("1 card will become visible.");
     await expect(dialog.getByTestId("label-share-private")).toHaveCount(0);
@@ -76,6 +79,8 @@ test.describe("shared labels", () => {
     await expect(cardOnBoard(user, first.name)).toBeVisible({ timeout: 8_000 });
     await expect(sidebarLabel(user, food.id)).toContainText(food.display_name);
     await expect(user.getByTestId(`sidebar-label-shared-${food.id}`)).toBeVisible();
+    await expect(user.getByTestId(`sidebar-label-share-${food.id}`)).toHaveCount(0);
+    await expect(shareButton).toHaveAttribute("title", "Shared. Manage who has access");
 
     // ── The recipient puts an own card into the label, with the picker.
     const second = await card(user, `Second-${tag}`);
