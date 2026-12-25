@@ -402,10 +402,18 @@ def test_anonymous_visitors_learn_nothing_about_label_owners(users):
     anna.share(label, ben, "edit")
     if INVITE_REQUIRED:
         ben.req(f"api/label/{label}/invites/accept", "post", 200)
-    card = ben.card(labels=[label])
-    link = ben.req(f"api/checklist/{card}/public-links", "post", b={"permission": "view"})
-    public = req(f"api/public/checklist/{link['token']}", suppress_auth=True)
-    assert anna.name not in str(public)
+    own = ben.label()
+    card = ben.card(labels=[label, own])
+    link = ben.req(f"api/checklist/{card}/public-links", "post", b={"permission": "edit"})
+    url = f"api/public/checklist/{link['token']}"
+    for public in (
+        req(url, suppress_auth=True),
+        req(url, "patch", b={"name": "new"}, suppress_auth=True),
+    ):
+        assert anna.name not in str(public) and anna.id not in str(public)
+        assert [chip["id"] for chip in public["labels"]] == [own]
+    # The owner of the card still sees both.
+    assert len(ben.req(f"api/checklist/{card}")["labels"]) == 2
 
 
 # ── who may do what ───────────────────────────────────────────────────────────

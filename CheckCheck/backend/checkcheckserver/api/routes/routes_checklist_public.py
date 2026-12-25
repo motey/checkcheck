@@ -142,6 +142,11 @@ async def _public_card_response(
     )
     scope_position_to_caller(checklist, owner_position)
     await checklist_label_crud.scope_labels_to_caller([checklist], scope_to_user_id)
+    if my_level != ChecklistAccessLevel.owner and scope_to_user_id == checklist.owner_id:
+        # Anonymous: a label somebody else shares with the owner is not theirs to publish.
+        checklist.labels = [
+            label for label in checklist.labels if label.owner_id == checklist.owner_id
+        ]
     # For an anonymous caller this is the link's level and never "owner".
     attach_my_permission(checklist, my_level)
     return checklist
