@@ -1,5 +1,5 @@
 <template>
-  <ul ref="ItemsView" class="px-0 py-0 sm:px-0 sm:py-0 md:px-0 md:py-0 lg:px-0 lg:py-0">
+  <ul ref="ItemsView" @pointerdown.capture="pressX = $event.clientX" class="px-0 py-0 sm:px-0 sm:py-0 md:px-0 md:py-0 lg:px-0 lg:py-0">
     <!-- v-show, not a class: FormKit puts its own classes on the <li>, and a class
          binding would wipe them. -->
     <li v-for="item in draggableItems" :key="item.id" v-show="!foldedRows.has(item.id)" :data-row-id="item.id"
@@ -28,9 +28,9 @@
 // with the dropped order for the surface to persist however it persists things.
 import { useDragAndDrop } from "@formkit/drag-and-drop/vue";
 import { animations, parents, type DragState } from "@formkit/drag-and-drop";
-import { computed, provide, ref } from "vue";
+import { computed, onBeforeUnmount, provide, ref } from "vue";
 import type { PropType } from "vue";
-import { isHeading, type ItemRow } from "@/utils/itemTree";
+import { dropLevel, gestureLevel, isHeading, type ItemLevel, type ItemRow } from "@/utils/itemTree";
 
 const props = defineProps({
   // What to show, from itemRows() in utils/itemTree.ts.
@@ -44,7 +44,8 @@ const props = defineProps({
 });
 
 const emit = defineEmits<{
-  reorder: [newOrder: CheckListItemType[], movedItem: CheckListItemType];
+  /** `level` is the one the user asks for by dragging sideways, see dropLevel(). */
+  reorder: [newOrder: CheckListItemType[], movedItem: CheckListItemType, level: ItemLevel];
 }>();
 
 // The list handed to FormKit. Kept as its own array (not the prop) because
@@ -58,7 +59,34 @@ let dragInProgress = false;
 const dropCount = ref(0);
 
 const rowsById = computed(() => new Map(props.rows.map((row) => [row.item.id, row])));
-const levelOf = (id: string) => rowsById.value.get(id)?.level ?? 0;
+const levelOf = (id: string) =>
+  id === draggedId.value
+    ? dropLevel(props.rows, draggableItems.value.map((item) => item.id), id, wantedLevel.value)
+    : rowsById.value.get(id)?.level ?? 0;
+
+// Dragging sideways indents and outdents. The drag and drop library only knows the
+// order, so the pointer is followed here: `dragover` while the browser drags (mouse),
+// `pointermove` while the library does (touch).
+const draggedId = ref<string | null>(null);
+const wantedLevel = ref<ItemLevel>(0);
+let pressX = 0;
+let baseLevel: ItemLevel = 0;
+
+function followPointer(event: MouseEvent) {
+  wantedLevel.value = gestureLevel(baseLevel, wantedLevel.value, event.clientX - pressX);
+}
+function startIndentGesture(id: string) {
+  baseLevel = wantedLevel.value = rowsById.value.get(id)?.level ?? 0;
+  draggedId.value = id;
+  document.addEventListener("dragover", followPointer, true);
+  document.addEventListener("pointermove", followPointer, true);
+}
+function endIndentGesture() {
+  draggedId.value = null;
+  document.removeEventListener("dragover", followPointer, true);
+  document.removeEventListener("pointermove", followPointer, true);
+}
+onBeforeUnmount(endIndentGesture);
 
 // Rows folded away until the drop. An item takes its subitems along, so they must not
 // stay behind as if they did not. While a heading is dragged all items are hidden: what
@@ -120,6 +148,7 @@ function idsToFold(id: string): Set<string> {
 
 function onDragStarted(id: string) {
   dragInProgress = true;
+  startIndentGesture(id);
   const folded = idsToFold(id);
   // Not in the same tick: browsers cancel a native drag when the layout changes
   // during dragstart.
@@ -164,7 +193,8 @@ const [ItemsView, draggableItems] = useDragAndDrop(checklistItems, {
     const draggedItem = event.draggedNode.data.value as CheckListItemType;
     const allItems = event.values as CheckListItemType[];
     // A copy: resetting the list below would change the order the surface gets.
-    emit("reorder", [...allItems], draggedItem);
+    emit("reorder", [...allItems], draggedItem, wantedLevel.value);
+    endIndentGesture();
     dropCount.value++;
     void unfold(draggedItem.id);
   },

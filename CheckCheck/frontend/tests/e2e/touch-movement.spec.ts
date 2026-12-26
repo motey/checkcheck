@@ -11,14 +11,9 @@
  *      250 ms threshold, while a quick tap does NOT — i.e. the longPress gate
  *      that lets a swipe scroll / a tap open, and only a hold pick up, works.
  *
- * What is deliberately NOT asserted here: the full drag-to-reorder-and-persist
- * on touch. @formkit/drag-and-drop's touch (synthetic) sort only advances for a
- * real device's pointer-before-touch event ordering, which neither hand-
- * dispatched PointerEvents nor CDP Input.dispatchTouchEvent reproduce faithfully
- * (the sort's remap/currentTargetValue state machine never lands). Desktop
- * reorder is covered by card-movement/item-movement; touch reorder is verified
- * manually on-device. If a future @formkit release makes synthetic touch-drag
- * automatable, restore a reorder assertion here.
+ * Reordering by touch works in automation only if the pointer events are sent to the
+ * element under the finger and leave the list time to render between two moves, see
+ * the last test. How it feels on a real device still has to be checked by hand.
  */
 import { test, expect, type Locator, type Page } from "@playwright/test";
 
@@ -177,5 +172,57 @@ test.describe("touch movement", () => {
     await expect(items).toHaveCount(0);
     await send("pointerup", 1);
     await expect(items).toHaveCount(2);
+  });
+
+  test("dragging an item sideways by touch indents it, also while moving it", async ({ page }) => {
+    const name = `Touch-Indent-${Date.now()}`;
+    const cl = await apiPost(page, "/api/checklist", { name });
+    cleanup.push(cl.id);
+    for (const text of ["Bag", "Soap", "Map"]) await apiPost(page, `/api/checklist/${cl.id}/item`, { text });
+    const outline = async () =>
+      (await (await page.request.get(`/api/checklist/${cl.id}/item?limit=999`)).json()).items
+        .map((i: any) => `${"-".repeat(i.position.indentation)}${i.text}`)
+        .join(" ");
+
+    await page.goto("/");
+    const card = page.locator("[data-testid=checklist-board] .checklist-preview").filter({ hasText: name });
+    await card.locator("[data-testid=card-title]").tap();
+    const rows = page.locator('[role="dialog"]:has(.checklist) ul > li:not(#dnd-dragged-node-clone) [data-testid=item-row]');
+    await expect(rows).toHaveCount(3);
+
+    async function touchDrag(index: number, dx: number, toY?: number) {
+      const row = rows.nth(index);
+      const at = await centre(row.locator(".list-item-drag-handle"));
+      const send = (type: string, x: number, y: number) =>
+        page.evaluate(
+          ({ type, x, y }) =>
+            document.elementFromPoint(x, y)!.dispatchEvent(
+              new PointerEvent(type, {
+                pointerType: "touch", pointerId: 1, isPrimary: true, button: 0,
+                clientX: x, clientY: y, bubbles: true, cancelable: true, composed: true,
+              })
+            ),
+          { type, x, y }
+        );
+      await send("pointerdown", at.x, at.y);
+      // The hold that arms the drag.
+      await page.waitForTimeout(350);
+      const endY = toY ?? at.y;
+      for (let i = 1; i <= 10; i++) {
+        await send("pointermove", at.x + (dx * i) / 10, at.y + ((endY - at.y) * i) / 10);
+        // The list is rendered anew between two moves, as with a real finger.
+        await page.waitForTimeout(30);
+      }
+      await send("pointerup", at.x + dx, endY);
+    }
+
+    await touchDrag(1, 40);
+    await expect.poll(outline).toBe("Bag -Soap Map");
+    await touchDrag(1, -40);
+    await expect.poll(outline).toBe("Bag Soap Map");
+
+    const last = (await rows.nth(2).boundingBox())!;
+    await touchDrag(0, 40, last.y + last.height * 0.8);
+    await expect.poll(outline).toBe("Soap Map -Bag");
   });
 });

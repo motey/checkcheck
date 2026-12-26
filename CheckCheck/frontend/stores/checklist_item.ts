@@ -32,6 +32,7 @@ import {
   sectionCounts,
   sectionItems,
   type ItemKind,
+  type ItemLevel,
   type PositionWrite,
   type SectionCounts,
 } from "@/utils/itemTree";
@@ -147,10 +148,10 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
      * Returns false when a section cannot be moved because only a part of the card is
      * available: the unknown items would be left behind in another section.
      */
-    async reorderChecklistItems(checkListId: string, newOrder: CheckListItemType[], movedItem: CheckListItemType): Promise<boolean> {
+    async reorderChecklistItems(checkListId: string, newOrder: CheckListItemType[], movedItem: CheckListItemType, level?: ItemLevel): Promise<boolean> {
       if (isHeading(movedItem) && !(await this.ensureAllItemsLoaded(checkListId))) return false;
       const items = this.checkListsItems[checkListId] ?? [];
-      await this.applyPositions(checkListId, planDrop(items, newOrder.map((i) => i.id), movedItem.id));
+      await this.applyPositions(checkListId, planDrop(items, newOrder.map((i) => i.id), movedItem.id, level));
       return true;
     },
     /**

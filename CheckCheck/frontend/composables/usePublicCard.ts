@@ -11,6 +11,7 @@ import {
   planOutdent,
   sectionCounts,
   type ItemKind,
+  type ItemLevel,
   type ItemRow,
   type PositionWrite,
 } from "@/utils/itemTree";
@@ -383,8 +384,8 @@ export function usePublicCard(token: string) {
   }
 
   /** Persist a drag; `newOrder` is what the list shows after the drop. */
-  function reorderItems(newOrder: CheckListItemType[], movedItem: CheckListItemType): Promise<void> {
-    return applyPositions(planDrop(items.value, newOrder.map((i) => i.id), movedItem.id));
+  function reorderItems(newOrder: CheckListItemType[], movedItem: CheckListItemType, level?: ItemLevel): Promise<void> {
+    return applyPositions(planDrop(items.value, newOrder.map((i) => i.id), movedItem.id, level));
   }
 
   /** `rows` is the list the item is shown in: it attaches to the row above it there. */

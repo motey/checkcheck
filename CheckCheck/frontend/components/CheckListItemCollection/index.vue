@@ -26,7 +26,7 @@
 // create/delete/uncheck-suggestion choreography and the reorder write stay here.
 import { ref } from 'vue';
 import { useCheckListsItemStore } from "@/stores/checklist_item";
-import { isHeading, itemRows, planAddAfter, planAddFirst, planIndent, planOutdent, planTakeSlot } from "@/utils/itemTree";
+import { isHeading, itemRows, planAddAfter, planAddFirst, planIndent, planOutdent, planTakeSlot, type ItemLevel } from "@/utils/itemTree";
 import type { PropType } from "vue";
 
 const checkListsItemStore = useCheckListsItemStore();
@@ -121,9 +121,9 @@ async function deleteItem(itemId: string, focusPrev: boolean) {
   }
 }
 
-function onReorder(newOrder: CheckListItemType[], movedItem: CheckListItemType) {
+function onReorder(newOrder: CheckListItemType[], movedItem: CheckListItemType, level: ItemLevel) {
   (async () => {
-    const moved = await checkListsItemStore.reorderChecklistItems(props.parentCheckList.id, newOrder, movedItem);
+    const moved = await checkListsItemStore.reorderChecklistItems(props.parentCheckList.id, newOrder, movedItem, level);
     if (moved) return;
     toast.add({
       title: "Section not moved",

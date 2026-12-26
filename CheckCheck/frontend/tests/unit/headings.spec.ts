@@ -31,6 +31,7 @@ import {
   itemRows,
   itemsInTextOrder,
   planAddFirst,
+  dropLevel,
   planDrop,
   planIndent,
   planOrphans,
@@ -220,8 +221,28 @@ describe("dragging", () => {
     expect(drop("#H a #I b", "a", null)).toBe("a #H #I b");
   });
 
-  it("does not let a subitem follow its old item across a heading", () => {
-    expect(drop("a -b -c #H d", "d", "a")).toBe("a -b -c d #H");
+  it("lets an item from another section join a group, but not one that has subitems", () => {
+    expect(drop("a -b -c #H d", "d", "a")).toBe("a -d -b -c #H");
+    expect(drop("a -b -c #H d -e", "d", "a")).toBe("a -b -c d -e #H");
+  });
+});
+
+describe("dragging sideways", () => {
+  const sideways = (of: string, order: string, moved: string, checked: boolean | null = null) => {
+    const items = card(of);
+    const shown = order.split(" ");
+    const level = dropLevel(itemRows(items, checked), shown, moved, 1);
+    return `${level} ${outline(apply(items, planDrop(items, shown, moved, 1)))}`;
+  };
+
+  it("indents nothing below a heading, and no heading", () => {
+    expect(sideways("a #H b", "a H b", "b")).toBe("0 a #H b");
+    expect(sideways("a #H b c", "a H c b", "c")).toBe("0 a #H c b");
+    expect(sideways("a #H b #I", "a I H b", "I")).toBe("0 a #I #H b");
+  });
+
+  it("stays in its section when the row above in the checked list is in another", () => {
+    expect(sideways("a* #H b*", "a b", "b", true)).toBe("0 a* #H b*");
   });
 });
 

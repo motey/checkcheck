@@ -171,7 +171,7 @@ async function drag(page: Page, source: Locator, target: Locator, targetYFractio
   if (!srcBox || !tgtBox) throw new Error("Could not read bounding boxes for drag");
   const srcX = srcBox.x + srcBox.width / 2;
   const srcY = srcBox.y + srcBox.height / 2;
-  const tgtX = tgtBox.x + tgtBox.width / 2;
+  const tgtX = srcX; // straight: moving sideways would indent
   const tgtY = tgtBox.y + tgtBox.height * targetYFraction;
   await page.mouse.move(srcX, srcY);
   await page.mouse.down();

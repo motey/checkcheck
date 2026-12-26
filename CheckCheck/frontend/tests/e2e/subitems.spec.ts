@@ -98,8 +98,9 @@ test.describe("subitems", () => {
     await page.mouse.move(x + 2, y + 6, { steps: 5 });
     // Read the target only now: folding the dragged item's subitems away moves it.
     await page.waitForTimeout(100);
+    // Straight down or up: moving sideways would indent.
     const tgt = (await target.boundingBox())!;
-    await page.mouse.move(tgt.x + tgt.width / 2, tgt.y + tgt.height * targetYFraction, { steps: 30 });
+    await page.mouse.move(x, tgt.y + tgt.height * targetYFraction, { steps: 30 });
     await page.mouse.up();
   }
 
@@ -177,19 +178,63 @@ test.describe("subitems", () => {
     await expect.poll(() => shownOutline(dialog)).toBe("Map Bag -Soap -Comb Tent -Pegs");
     await expect.poll(() => serverOutline(page, card.id)).toBe("Map Bag -Soap -Comb Tent -Pegs");
 
-    // Dropped inside a group: lands after it.
-    await drag(page, row(dialog, "Map"), row(dialog, "Soap"));
-    await expect.poll(() => shownOutline(dialog)).toBe("Bag -Soap -Comb Map Tent -Pegs");
-    await expect.poll(() => serverOutline(page, card.id)).toBe("Bag -Soap -Comb Map Tent -Pegs");
+    // With subitems dropped inside a group: lands after it.
+    await drag(page, row(dialog, "Tent"), row(dialog, "Comb"), 0.2);
+    await expect.poll(() => serverOutline(page, card.id)).toBe("Map Bag -Soap -Comb Tent -Pegs");
+    await expect.poll(() => shownOutline(dialog)).toBe("Map Bag -Soap -Comb Tent -Pegs");
 
-    // Again, but now that is exactly where it came from: it must not stay in there.
-    await drag(page, row(dialog, "Map"), row(dialog, "Comb"), 0.2);
-    await expect.poll(() => shownOutline(dialog)).toBe("Bag -Soap -Comb Map Tent -Pegs");
+    // Without: joins it.
+    await drag(page, row(dialog, "Map"), row(dialog, "Soap"));
+    await expect.poll(() => shownOutline(dialog)).toBe("Bag -Soap -Map -Comb Tent -Pegs");
+    await expect.poll(() => serverOutline(page, card.id)).toBe("Bag -Soap -Map -Comb Tent -Pegs");
 
     // A subitem moves alone.
     await drag(page, row(dialog, "Soap"), row(dialog, "Pegs"));
-    await expect.poll(() => shownOutline(dialog)).toBe("Bag -Comb Map Tent -Pegs -Soap");
-    await expect.poll(() => serverOutline(page, card.id)).toBe("Bag -Comb Map Tent -Pegs -Soap");
+    await expect.poll(() => shownOutline(dialog)).toBe("Bag -Map -Comb Tent -Pegs -Soap");
+    await expect.poll(() => serverOutline(page, card.id)).toBe("Bag -Map -Comb Tent -Pegs -Soap");
+  });
+
+  /** Drag by `dx` sideways, over the middle of `target` if given; the level shown before the drop. */
+  async function dragSideways(page: Page, source: Locator, dx: number, target?: Locator, drop = true) {
+    await source.hover();
+    const src = (await source.locator(".list-item-drag-handle").boundingBox())!;
+    const x = src.x + src.width / 2;
+    const y = src.y + src.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 2, y + 3, { steps: 5 });
+    await page.waitForTimeout(100);
+    const tgt = target && (await target.boundingBox())!;
+    const toY = tgt ? tgt.y + tgt.height * 0.8 : y;
+    if (tgt) await page.mouse.move(x, toY, { steps: 20 });
+    await page.mouse.move(x + dx, toY, { steps: 10 });
+    const level = await source.getAttribute("data-level");
+    if (drop) await page.mouse.up();
+    return level;
+  }
+
+  test("dragging sideways indents and outdents", async ({ page }) => {
+    const card = await makeCard(page, "Bag Soap Map Tent -Pegs");
+    const dialog = await openCard(page, card.name);
+    await expect.poll(() => shownOutline(dialog)).toBe("Bag Soap Map Tent -Pegs");
+
+    // In place, the row shows it before the drop.
+    expect(await dragSideways(page, row(dialog, "Soap"), 40)).toBe("1");
+    await expect.poll(() => shownOutline(dialog)).toBe("Bag -Soap Map Tent -Pegs");
+    await expect.poll(() => serverOutline(page, card.id)).toBe("Bag -Soap Map Tent -Pegs");
+    expect(await dragSideways(page, row(dialog, "Soap"), -40)).toBe("0");
+    await expect.poll(() => serverOutline(page, card.id)).toBe("Bag Soap Map Tent -Pegs");
+
+    // Too little, and the first item.
+    expect(await dragSideways(page, row(dialog, "Soap"), 15)).toBe("0");
+    expect(await dragSideways(page, row(dialog, "Bag"), 40)).toBe("0");
+
+    // While moving. The subitems go along.
+    expect(await dragSideways(page, row(dialog, "Bag"), 40, row(dialog, "Soap"))).toBe("1");
+    await expect.poll(() => serverOutline(page, card.id)).toBe("Soap -Bag Map Tent -Pegs");
+    expect(await dragSideways(page, row(dialog, "Tent"), 40)).toBe("1");
+    await expect.poll(() => serverOutline(page, card.id)).toBe("Soap -Bag Map -Tent -Pegs");
+    await expect.poll(() => shownOutline(dialog)).toBe("Soap -Bag Map -Tent -Pegs");
   });
 
   test("offline changes to a group reach the server afterwards", async ({ page }) => {
@@ -226,6 +271,10 @@ test.describe("subitems", () => {
       const items = anon.locator("[data-testid=public-items]");
       await menu(items, "Map", "Indent");
       await expect.poll(() => shownOutline(items)).toBe("Bag -Soap -Map");
+      expect(await dragSideways(anon, row(items, "Map"), -40)).toBe("0");
+      await expect.poll(() => serverOutline(page, card.id)).toBe("Bag -Soap Map");
+      expect(await dragSideways(anon, row(items, "Map"), 40)).toBe("1");
+      await expect.poll(() => serverOutline(page, card.id)).toBe("Bag -Soap -Map");
       await row(items, "Bag").getByRole("checkbox").click();
       await expect.poll(() => serverOutline(page, card.id)).toBe("Bag* -Soap* -Map*");
       await expect.poll(() => shownOutline(items)).toBe("Bag* -Soap* -Map*");

@@ -3,6 +3,8 @@
 import { describe, expect, it } from "vitest";
 import {
   buildItemTree,
+  dropLevel,
+  gestureLevel,
   itemGroup,
   itemRows,
   planAddAfter,
@@ -11,6 +13,7 @@ import {
   planOrphans,
   planOutdent,
   planTakeSlot,
+  type ItemLevel,
   type PositionWrite,
 } from "@/utils/itemTree";
 
@@ -94,8 +97,9 @@ describe("planDrop", () => {
   });
 
   it("never splits another group", () => {
-    expect(drop(card("A -a -b B"), "B", "a")).toBe("A -a -b B");
-    expect(planDrop(card("A -a -b B"), ["A", "a", "B", "b"], "B")).toEqual([]);
+    // A single item joins the group, one with subitems lands behind it.
+    expect(drop(card("A -a -b B"), "B", "a")).toBe("A -a -B -b");
+    expect(planDrop(card("A -a -b B -c"), ["A", "a", "B", "b"], "B")).toEqual([]);
     expect(drop(card("B -c A -a -b"), "B", "A")).toBe("A -a -b B -c");
   });
 
@@ -154,6 +158,62 @@ describe("indent and outdent", () => {
     const items = card("A -a -b -c");
     expect(after(items, planOutdent(items, "b"))).toBe("A -a b -c");
     expect(planOutdent(items, "A")).toEqual([]);
+  });
+});
+
+describe("dragging sideways", () => {
+  /** Drops like `drop`, asking for `level`, and checks that the preview showed the same. */
+  function dropAt(text: string, moved: string, above: string | null, level: ItemLevel, checked: boolean | null = null) {
+    const items = card(text);
+    const shown = ids(items, checked).filter((id) => id !== moved);
+    shown.splice(above === null ? 0 : shown.indexOf(above) + 1, 0, moved);
+    const result = after(items, planDrop(items, shown, moved, level));
+    const preview = dropLevel(itemRows(items, checked), shown, moved, level);
+    expect(result.split(" ").find((entry) => entry.replace(/[-*]/g, "") === moved)!.startsWith("-")).toBe(preview === 1);
+    return result;
+  }
+
+  it("follows the pointer in one step, and falls back at half the way", () => {
+    expect([10, 23, 24].map((dx) => gestureLevel(0, 0, dx))).toEqual([0, 0, 1]);
+    expect([13, 11].map((dx) => gestureLevel(0, 1, dx))).toEqual([1, 0]);
+    expect([200, -23, -24].map((dx) => gestureLevel(1, 1, dx))).toEqual([1, 1, 0]);
+    expect([-13, -11].map((dx) => gestureLevel(1, 0, dx))).toEqual([0, 1]);
+  });
+
+  it("indents and outdents in place, writing nothing but the level", () => {
+    const items = card("A -a B");
+    expect(planDrop(items, ["A", "a", "B"], "B", 1)).toEqual([{ id: "B", indentation: 1 }]);
+    expect(planDrop(items, ["A", "a", "B"], "a", 0)).toEqual([{ id: "a", indentation: 0 }]);
+    expect(planDrop(items, ["A", "a", "B"], "B", 0)).toEqual([]);
+    expect(planDrop(items, ["A", "a", "B"], "A", 1)).toEqual([]);
+  });
+
+  it("lets the pointer decide at the end of a group and below a normal item", () => {
+    expect(dropAt("A -a B C", "C", "a", 1)).toBe("A -a -C B");
+    expect(dropAt("A -a B C", "C", "a", 0)).toBe("A -a C B");
+    expect(dropAt("A B C", "C", "A", 1)).toBe("A -C B");
+    expect(dropAt("A -a B", "a", "B", 0)).toBe("A B a");
+    expect(dropAt("A B", "B", null, 1)).toBe("B A");
+  });
+
+  it("keeps a group together", () => {
+    expect(dropAt("A -a -b B", "B", "a", 0)).toBe("A -a -B -b");
+    expect(dropAt("A -a -b", "a", "A", 0)).toBe("A -a -b");
+    // With subitems: behind the group, or into it on demand.
+    expect(dropAt("A -a -b B -c", "B", "a", 0)).toBe("A -a -b B -c");
+    expect(dropAt("A -a -b B -c", "B", "a", 1)).toBe("A -a -B -c -b");
+    expect(dropAt("A B -b C", "B", "A", 1)).toBe("A -B -b C");
+  });
+
+  it("copes with items that are in the other list", () => {
+    // Open list A B: B is indented past the hidden ones.
+    expect(dropAt("A X* B", "B", "A", 1, false)).toBe("A -B X*");
+    // The outdented one does not adopt the hidden subitem below it.
+    expect(dropAt("A -a -b* B", "a", "A", 0, false)).toBe("A -b* a B");
+    expect(dropAt("A -a* B C", "C", "A", 0, false)).toBe("A -a* C B");
+    // The item of a is hidden: a keeps its level unless it is dragged out.
+    expect(dropAt("X A* -a B", "a", "X", 1, false)).toBe("X A* -a B");
+    expect(dropAt("X A* -a B", "a", "X", 0, false)).toBe("X A* a B");
   });
 });
 
