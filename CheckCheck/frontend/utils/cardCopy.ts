@@ -65,7 +65,7 @@ export interface CardCopyOptions {
   pinned: boolean;
   /** ISO timestamp for the optimistic rows. */
   now: string;
-  /** Id generator for the item copies (crypto.randomUUID in the app). */
+  /** Id generator for the item copies (randomUuid in the app). */
   newItemId: () => string;
 }
 

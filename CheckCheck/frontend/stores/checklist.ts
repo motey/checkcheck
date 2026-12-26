@@ -1,3 +1,4 @@
+import { randomUuid } from "@/utils/uuid";
 import { defineStore } from "pinia";
 import { findNewPlacementForItem, sortBySubset } from "~/utils/helpers";
 import { isLocalFirstEnabled } from "@/utils/localFirst";
@@ -568,7 +569,7 @@ export const useCheckListsStore = defineStore("checkList", {
       return fractionalIndexBetween(max, null);
     },
     _localCreate(checklist: CheckListCreateType): CheckListType {
-      const id = checklist.id ?? crypto.randomUUID();
+      const id = checklist.id ?? randomUuid();
       const now = new Date().toISOString();
       const index = checklist.position?.index ?? this._nextCheckListIndex();
       const colorStore = useCheckListsColorSchemeStore();
@@ -642,12 +643,12 @@ export const useCheckListsStore = defineStore("checkList", {
           },
         },
         {
-          newId: crypto.randomUUID(),
+          newId: randomUuid(),
           ownerId: useUserStore().myId ?? "",
           index: placement.index,
           pinned: placement.pinned,
           now: new Date().toISOString(),
-          newItemId: () => crypto.randomUUID(),
+          newItemId: randomUuid,
         }
       );
       const newId = plan.card.id;

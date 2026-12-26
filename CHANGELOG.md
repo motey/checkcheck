@@ -18,6 +18,8 @@ on [Keep a Changelog](https://keepachangelog.com/); dates are ISO-8601.
 - On touch screens, dragging a heading or an item with subitems did not fold away the
   items that move along, and a change from another device could reset the list in the
   middle of a drag.
+- Cards and items could not be added when CheckCheck is opened without https at another
+  address than `localhost`, for example in the local network.
 
 ## [1.2.0-beta.1] - 2026-12-26
 

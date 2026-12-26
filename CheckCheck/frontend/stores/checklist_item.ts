@@ -1,3 +1,4 @@
+import { randomUuid } from "@/utils/uuid";
 import { defineStore } from "pinia";
 import type { Pinia } from "pinia";
 import { isLocalFirstEnabled } from "@/utils/localFirst";
@@ -618,7 +619,7 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
       const list = this.checkListsItems[checkListId] ?? (this.checkListsItems[checkListId] = []);
       // Client-generated id (or a caller-supplied one) — the create op's `id`, so
       // the eventual server row and delta upsert share it with no duplicate.
-      const id = checklistitem?.id ?? crypto.randomUUID();
+      const id = checklistitem?.id ?? randomUuid();
       const now = new Date().toISOString();
       // The server assigns `position.index` online; offline we append past the
       // largest existing index (WI-8 decision — full reorder is WI-9). A caller

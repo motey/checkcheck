@@ -391,6 +391,7 @@ export function queuedDeleteIds(queue: readonly OutboxOp[], entityType: OutboxEn
 // `delete` is reported via `isRemoved` so a delta can't resurrect a row the user
 // removed offline.
 
+import { randomUuid } from "@/utils/uuid";
 import { ANY_OWN_VALUE, type EditGuard, type EditGuardField, type EditGuardKind } from "@/utils/editGuard";
 
 /** The DTO field paths an item op will overwrite (empty for create/delete). */
@@ -810,7 +811,7 @@ export class OutboxEngine {
     const op: OutboxOp = {
       ...input,
       seq: this.nextSeq++,
-      opId: newOpId(),
+      opId: randomUuid(),
       enqueuedAt: this.now(),
       attempts: 0,
     };
@@ -991,15 +992,4 @@ export class OutboxEngine {
       this.kick();
     }, backoffMs(attempts));
   }
-}
-
-function newOpId(): string {
-  try {
-    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-      return crypto.randomUUID();
-    }
-  } catch {
-    /* fall through */
-  }
-  return `op-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
