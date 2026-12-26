@@ -8,7 +8,7 @@ Branch: `feat/issue-49-card-images`, based on `release/1.2.0-beta.2`. Started 20
 | F1 | client: types, rules, image preparation, local photo store, outbox, delta, store actions, unit tests | done 2026-12-26 |
 | F2 | board: cover, gallery, viewer, public link, offline cache for previews | done |
 | F3 | editor: add (picker, camera, drop, paste), reorder, remove, quota in the settings | done |
-| R1 | E2E, user docs, changelog, screenshots, phone check by Tim | done, phone check by Tim open |
+| R1 | E2E, user docs, changelog, screenshots, phone check by Tim | done |
 
 One local commit per package, never push without an order from Tim.
 
@@ -153,7 +153,8 @@ deleted: a wrong or empty database next to the right folder must not cost any ph
 * The seeder draws its own pictures (`dev/_seed_images.py`) for two cards, "Hiking weekend"
   and "Places to visit". All docs screenshots are new, two of them show images.
 
-**Phone check by Tim** (what the tests cannot show):
+**Phone check by Tim**, done 2026-12-26 on the dev server (plain http, so closing and
+reopening the app offline in item 5 was not part of it, that needs https):
 1. "Take photo" opens the back camera, "Choose from gallery" the photos, also right after a
    camera photo.
 2. An iPhone photo (HEIC) and a photo in portrait arrive upright.
