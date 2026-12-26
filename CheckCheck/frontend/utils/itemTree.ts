@@ -280,8 +280,9 @@ function dragOrders<T extends TreeItem>(nodes: readonly ItemNode<T>[], shownOrde
  * `wanted`. `nodes` are the rows of the list (for the preview while dragging) or all
  * items (for the drop itself, see planDrop).
  *
- * In the middle of a group there are only subitems. An item that has subitems and does
- * not ask to become one is the exception: it lands behind that group.
+ * In the middle of a group there are only subitems, with two exceptions: an item that has
+ * subitems and does not ask to become one lands behind that group, and a subitem that is
+ * outdented without being moved splits its own (see planOutdent).
  */
 export function dropLevel<T extends TreeItem>(
   nodes: readonly ItemNode<T>[],
@@ -299,8 +300,7 @@ export function dropLevel<T extends TreeItem>(
   if (inPlace) {
     // Judged by its own group and section: with separated checked items the row above
     // can belong to others.
-    if (wanted === moved.level) return wanted;
-    if (wanted === 0) return below?.parent && below.parent.id === moved.parent?.id ? 1 : 0;
+    if (wanted === 0 || wanted === moved.level) return wanted;
     return above && !isHeading(above.item) && above.heading?.id === moved.heading?.id ? 1 : 0;
   }
   if (!above || isHeading(above.item)) return 0;
@@ -356,7 +356,9 @@ export function planDrop<T extends TreeItem>(
   if (dragOrders(nodes, shownOrder, movedId).inPlace) {
     if (level === moved.level) return [];
     if (level === 1) return planIndent(items, shownOrder, movedId);
-    // Behind hidden subitems of its old group, it must not adopt them.
+    const next = nodes.find((n) => n.item.id === shown[slot + 1]);
+    if (next?.parent && next.parent.id === moved.parent!.id) return planOutdent(items, movedId);
+    // The last one shown of its group: behind the hidden ones, it must not adopt them.
     const end = groupEnd(rest, positionOf(moved.parent!.id));
     return writesFor(nodes, withBlockAt(rest, atLevel, end), blockIds);
   }

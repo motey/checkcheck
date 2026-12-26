@@ -15,7 +15,7 @@ What Tim missed on the phone: the row snaps to the second level right under the 
 so one hardly sees what happens. And nothing says that there are exactly two levels.
 Two levels stay, that is decided.
 
-## Rules (built in the spike)
+## Rules
 
 * Dragging a row 24 px (one indentation step) to the right asks for a subitem, 24 px to
   the left for a normal item. It falls back at 12 px, so it does not flicker. Dragging
@@ -24,6 +24,9 @@ Two levels stay, that is decided.
 * First in the list or in a section: always a normal item. Headings are never indented.
 * In the middle of a group there are only subitems: a single item dropped there joins
   the group. Before the spike it landed behind the group.
+* The exception is a subitem dragged left in its place: it becomes a normal item, and the
+  subitems below it then belong to it, as with "Outdent" in the menu. If only hidden
+  subitems follow, it does not adopt them and lands behind them.
 * An item with subitems dropped there lands behind the group as before. Dragged to the
   right it joins, and its subitems become subitems of the same group.
 * At the end of a group and below a normal item the pointer decides.
@@ -45,17 +48,17 @@ Two levels stay, that is decided.
 
 One local commit each.
 
-### 1. Outdent in the middle of a group
+### 1. Outdent in the middle of a group (done)
 
-*Proposed, Tim has not confirmed it yet.* A subitem in the middle of its group, dragged
+*Confirmed by Tim on 2026-12-26.* A subitem in the middle of its group, dragged
 left **in its place**, becomes a normal item, and the subitems below it then belong to
-it. That is what "Outdent" in the menu does. Today the gesture does nothing there. At any
+it. That is what "Outdent" in the menu does. In the spike the gesture did nothing there. At any
 other place in the middle of a group it stays a subitem, or it would take subitems from
 an item it has nothing to do with.
 
-Change `dropLevel()` (the `inPlace` branch) and `planDrop()`. Watch out for hidden checked
-subitems: at the end of the shown group the item must still not adopt hidden ones, see the
-comment in `planDrop`.
+Changed in `dropLevel()` (the `inPlace` branch) and `planDrop()`. At the end of the shown
+group the item still does not adopt hidden checked subitems. Hidden ones between it and the
+next shown subitem do go along, as in the menu.
 
 ### 2. Highlight the item it will belong to
 

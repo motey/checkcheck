@@ -235,6 +235,11 @@ test.describe("subitems", () => {
     expect(await dragSideways(page, row(dialog, "Tent"), 40)).toBe("1");
     await expect.poll(() => serverOutline(page, card.id)).toBe("Soap -Bag Map -Tent -Pegs");
     await expect.poll(() => shownOutline(dialog)).toBe("Soap -Bag Map -Tent -Pegs");
+
+    // In the middle of its group: the subitems below belong to it now, as in the menu.
+    expect(await dragSideways(page, row(dialog, "Tent"), -40)).toBe("0");
+    await expect.poll(() => serverOutline(page, card.id)).toBe("Soap -Bag Map Tent -Pegs");
+    await expect.poll(() => shownOutline(dialog)).toBe("Soap -Bag Map Tent -Pegs");
   });
 
   test("offline changes to a group reach the server afterwards", async ({ page }) => {

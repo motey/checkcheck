@@ -198,11 +198,28 @@ describe("dragging sideways", () => {
 
   it("keeps a group together", () => {
     expect(dropAt("A -a -b B", "B", "a", 0)).toBe("A -a -B -b");
-    expect(dropAt("A -a -b", "a", "A", 0)).toBe("A -a -b");
+    // Its own group as well, unless the subitem stays in its place.
+    expect(dropAt("A -a -b -c", "c", "a", 0)).toBe("A -a -c -b");
     // With subitems: behind the group, or into it on demand.
     expect(dropAt("A -a -b B -c", "B", "a", 0)).toBe("A -a -b B -c");
     expect(dropAt("A -a -b B -c", "B", "a", 1)).toBe("A -a -B -c -b");
     expect(dropAt("A B -b C", "B", "A", 1)).toBe("A -B -b C");
+  });
+
+  it("splits the group when a subitem in its middle is outdented in place, like the menu", () => {
+    const like = (text: string, moved: string, above: string, checked: boolean | null = null) => {
+      const items = card(text);
+      const result = dropAt(text, moved, above, 0, checked);
+      expect(result).toBe(after(items, planOutdent(items, moved)));
+      expect(planDrop(items, ids(items, checked), moved, 0)).toEqual([{ id: moved, indentation: 0 }]);
+      return result;
+    };
+    expect(like("A -a -b -c B", "a", "A")).toBe("A a -b -c B");
+    expect(like("A -a -b -c B", "b", "a")).toBe("A -a b -c B");
+    // Hidden ones between it and the next shown one, or behind that, go along.
+    expect(like("A -a -x* -b -y* B", "a", "A", false)).toBe("A a -x* -b -y* B");
+    expect(like("A* -a -b B", "a", "A", false)).toBe("A* a -b B");
+    expect(like("A -a* -x -b* -c* B", "b", "a", true)).toBe("A -a* -x b* -c* B");
   });
 
   it("copes with items that are in the other list", () => {
@@ -210,6 +227,8 @@ describe("dragging sideways", () => {
     expect(dropAt("A X* B", "B", "A", 1, false)).toBe("A -B X*");
     // The outdented one does not adopt the hidden subitem below it.
     expect(dropAt("A -a -b* B", "a", "A", 0, false)).toBe("A -b* a B");
+    // Nor when the next shown row is a subitem of another item.
+    expect(dropAt("A -a -b* B* -c", "a", "A", 0, false)).toBe("A -b* a B* -c");
     expect(dropAt("A -a* B C", "C", "A", 0, false)).toBe("A -a* C B");
     // The item of a is hidden: a keeps its level unless it is dragged out.
     expect(dropAt("X A* -a B", "a", "X", 1, false)).toBe("X A* -a B");
