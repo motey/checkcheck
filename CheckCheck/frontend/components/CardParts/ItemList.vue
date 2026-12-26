@@ -62,7 +62,8 @@ const levelOf = (id: string) => rowsById.value.get(id)?.level ?? 0;
 
 // Rows folded away until the drop. An item takes its subitems along, so they must not
 // stay behind as if they did not. While a heading is dragged all items are hidden: what
-// remains are the headings, and every place between them is a section border.
+// remains are the headings, and every place between them is a section border. The only
+// heading of a card moves alone, between the items, so nothing is hidden for it.
 const { folded: foldedRows, fold, unfold } = useDragFold({
   list: () => ItemsView.value,
   rowOf: (id) => ItemsView.value?.querySelector<HTMLElement>(`:scope > [data-row-id="${CSS.escape(id)}"]`),
@@ -105,6 +106,7 @@ defineExpose({ focusItem });
 function idsToFold(id: string): Set<string> {
   const at = props.rows.findIndex((row) => row.item.id === id);
   if (at !== -1 && isHeading(props.rows[at]!.item)) {
+    if (props.rows.filter((row) => isHeading(row.item)).length === 1) return new Set();
     return new Set(props.rows.filter((row) => !isHeading(row.item)).map((row) => row.item.id));
   }
   const ids = new Set<string>();
