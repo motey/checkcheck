@@ -25,7 +25,7 @@
         container: { base: 'flex' },
       }"
     />
-    <Collapse :when="!collapsed">
+    <Collapse class="checked-collapse" :when="!collapsed">
       <!-- On a phone preview keep the card short: don't expand the checked
            section (the "+N checked items" hint above still surfaces it; the full
            list is one tap away in the editor). -->
@@ -93,4 +93,11 @@ function onToggleCollapsed() {
 }
 </script>
 
-<style scoped></style>
+<style scoped>
+/* A fixed duration: without a transition of our own, vue-collapsed derives one from
+   the height of the content, which takes seconds on a long list. With reduced motion
+   vue-collapsed skips the transition altogether. */
+.checked-collapse {
+  transition: height 200ms cubic-bezier(0.33, 1, 0.68, 1);
+}
+</style>
