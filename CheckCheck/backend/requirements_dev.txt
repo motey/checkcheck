@@ -47,6 +47,7 @@ multidict==7.2.1
 oidc-provider-mock==0.4.8
 opentelemetry-api==1.45.2
 packaging==26.3
+pillow==13.0.0
 propcache==0.5.4
 pwdlib[argon2]==0.3.1
 py-vapid==1.9.6

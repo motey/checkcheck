@@ -389,6 +389,7 @@ dist
 *.sqlite-journal
 export.csv
 export_cache/
+card_images/
 CheckCheck/backend/tests/testdb.sqlite
 *.env
 # Throwaway test-server defaults, tracked on purpose (see the file's header).

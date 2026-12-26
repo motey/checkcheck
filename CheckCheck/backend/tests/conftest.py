@@ -21,9 +21,12 @@ Run with:
 This mirrors the pytest setup used by the sibling DZDMedLog project.
 """
 
+import atexit
 import os
+import shutil
 import sys
 import json
+import tempfile
 import time
 import threading
 import subprocess
@@ -133,6 +136,12 @@ def set_config_for_test_env():
     # colleague" hint has something real to be driven by.
     os.environ["SHARING_PUBLIC_LINK_EMAIL_ENABLED"] = "True"
     os.environ["SHARING_INTERNAL_EMAIL_DOMAINS"] = json.dumps([INTERNAL_TEST_EMAIL_DOMAIN])
+    # Images: a fresh folder per run, and limits small enough to run into.
+    os.environ["IMAGE_STORAGE_DIR"] = tempfile.mkdtemp(prefix="checkcheck-test-images-")
+    atexit.register(shutil.rmtree, os.environ["IMAGE_STORAGE_DIR"], ignore_errors=True)
+    os.environ["IMAGE_MAX_FILE_SIZE_MB"] = "2"
+    os.environ["IMAGE_MAX_PER_CARD"] = "4"
+    os.environ["IMAGE_QUOTA_PER_USER_MB"] = "1"
     # Webhooks stay OFF here: tests_notification_prefs.py asserts what a locked
     # channel looks like against this instance, and the webhook channel is the
     # one that is locked. Everything about the channel itself is driven in-process

@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from checkcheckserver import __version__ as server_version
 from checkcheckserver.config import Config
+from checkcheckserver.images import storage as image_storage
 from checkcheckserver.log import get_logger
 from checkcheckserver.notify import vapid
 
@@ -84,6 +85,15 @@ class PublicConfig(BaseModel):
             "resolved at startup (the server log says why)."
         ),
     )
+    images_enabled: bool = Field(
+        description="Whether images can be added to cards. When false, hide the buttons for it. Existing images are still shown.",
+    )
+    image_max_file_size: int = Field(
+        description="Largest accepted image file in bytes.",
+    )
+    image_max_per_card: int = Field(
+        description="How many images one card can have.",
+    )
 
 
 @fast_api_public_config_router.get(
@@ -122,4 +132,7 @@ async def get_public_config() -> PublicConfig:
         # `resolve_at_startup` returns nothing at all when push is off, so this
         # needs no second flag check.
         vapid_public_key=vapid_key,
+        images_enabled=image_storage.images_enabled(),
+        image_max_file_size=config.IMAGE_MAX_FILE_SIZE_MB * 1024 * 1024,
+        image_max_per_card=config.IMAGE_MAX_PER_CARD,
     )

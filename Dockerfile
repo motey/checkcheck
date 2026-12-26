@@ -73,7 +73,7 @@ RUN printf "__version__ = '%s'\n__version_git_branch__ = None\n" "$APP_VERSION" 
 # APP_PROVISIONING_DATA_YAML_FILES points at a file here).
 COPY CheckCheck/backend/provisioning_data /provisioning
 
-RUN mkdir -p /data/db
+RUN mkdir -p /data/db /data/images
 
 WORKDIR /opt/$APPNAME/$MODULENAME
 
@@ -85,6 +85,10 @@ ENV SERVER_BIND_HOST=0.0.0.0
 ENV LOG_LEVEL=${LOG_LEVEL}
 ENV APP_PROVISIONING_DATA_YAML_FILES='[]'
 ENV SQL_DATABASE_URL=sqlite+aiosqlite:////data/db/local.sqlite
+# Images on cards. They stay switched off until a volume is mounted here (or at
+# /data). Deliberately no VOLUME line: an anonymous volume looks like a mount but
+# is easily lost.
+ENV IMAGE_STORAGE_DIR=/data/images
 # Optional YAML config. Mount a file here (or set the settings as env vars); a
 # missing file is ignored, and env vars override anything in it.
 ENV CHECKCHECK_CONFIG_FILE=/config/config.yml

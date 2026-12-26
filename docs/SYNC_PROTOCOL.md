@@ -101,8 +101,8 @@ delivering a row twice is harmless.
 ### Grouping / emission rules
 
 - A checklist is emitted at **card level** when its own row, *this user’s* position
-  for it, *this user’s* access level, or the set of labels *this user* sees on it
-  changed. Item edits surface **independently**: an item change does **not** re-emit
+  for it, *this user’s* access level, the set of labels *this user* sees on it, or one of
+  its images changed. Item edits surface **independently**: an item change does **not** re-emit
   its parent card. Neither does renaming or recolouring a label: the label comes in
   `labels`, and the client has to refresh the copies of it nested in its cards.
 - Nested `labels` on a checklist are the labels **the caller sees** on it: those the
@@ -111,6 +111,10 @@ delivering a row twice is harmless.
   sent. `private_label_ids` names those of them that only the caller sees, because the
   caller attached them and the owner of the card did not. It is always empty on own
   cards and does not depend on whether the label is shared.
+- `images` on a checklist holds all images of the card in their order. An image that was
+  added, moved or removed re-emits the card, there are no tombstones for images. The files
+  are not part of the feed (`GET /api/checklist/{id}/image/{image_id}` and
+  `.../preview/{size}`). The content behind an image id never changes.
 - `my_permission` on a checklist is the caller’s effective permission, the highest of
   all ways the card is shared with them (directly, through a group, through a label).
 - `labels` holds the caller’s own labels and accepted shared ones, each with the
@@ -300,6 +304,24 @@ read the card again (`GET /api/checklist/{id}`), after a pull and in the same qu
 must keep the fields that still have a queued write (§4). If the read fails, it is
 repeated with the next pull that gets through.
 
+### A refused image
+
+`POST /api/checklist/{id}/image?id=<uuid>&index=<n>` takes the file as the plain request
+body. Its refusals carry `detail.code` and `detail.message`, so that the client can say why
+long after the photo was taken:
+
+| `detail.code` | HTTP | when |
+|---|---|---|
+| `images_disabled` | 409 | the server has no storage for images |
+| `image_card_limit` | 409 | the card has the maximum number of images |
+| `image_too_large` | 413 | the file is larger than the limit |
+| `image_quota_exceeded` | 413 | the storage quota of the uploader is used up |
+| `image_unsupported` | 422 | not a PNG, JPEG, WebP or GIF, damaged, or too many pixels |
+
+All of them are terminal. A `413` without a code comes from a reverse proxy in front of the
+server. As with a refused label, no delta takes the optimistic image back: the client reads
+the card again.
+
 ### Items after a refused write or a bulk operation
 
 The same gap exists for items. No delta corrects the client when
@@ -330,8 +352,8 @@ duplicated and then deleted offline still has to be created, or the copy has no 
 - **Re-issuing a delete** is idempotent success (not `410`) — a safe outbox replay.
 - **Card copies** (`POST /api/checklist/{id}/duplicate` and
   `POST /api/checklist/{id}/items/move-checked`) take an optional client `id` for
-  the new card in the body. A replay returns the existing copy and moves nothing
-  again.
+  the new card in the body, and ids for the copied items and images. A replay returns the
+  existing copy and moves nothing again.
 
 Because every op carries a client-generated id and every endpoint is replay-safe,
 the outbox can retry freely without duplicating or corrupting state.
@@ -411,7 +433,8 @@ always pull once, since events emitted during the gap were missed.
    shows. A tab only stores its board if no newer one is stored already.
 4. Make all writes through the REST endpoints with **client-generated UUIDs**,
    queued in a persisted **outbox**; drain sequentially, retry on network/5xx, drop
-   on 403/404/409/410 and surface it (§8). After a refused label, read the card again.
+   on 403/404/409/410 and surface it (§8). After a refused label or image, read the card
+   again.
 5. Preserve the **local-edit** guard when applying a delta — keep fields that are
    focused *or* covered by an undrained outbox op, and don't resurrect offline-
    deleted rows (§4); on `full_resync` reconcile the outbox first (§5).

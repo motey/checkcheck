@@ -7,8 +7,9 @@ Shared by the two card actions that create a card from an existing one:
   checked items, which keep their state and are tombstoned in the source card, plus
   copies of the headings of their sections (the originals stay).
 
-Both copy the card fields (name with a suffix, note, color, view settings) and the
-caller's labels on the source card. Shares, public links and reminders are never copied:
+Both copy the card fields (name with a suffix, note, color, view settings), the
+images and the caller's labels on the source card. The image files are not copied, the
+new rows point to the same ones. Shares, public links and reminders are never copied:
 the new card belongs to the caller alone, unless it stays in a shared label. A copy of a card the
 caller has pinned is pinned too; the client sends the board slot (right after the
 source, see utils/cardCopy.ts) and the pin state along.
@@ -28,6 +29,7 @@ from typing import Dict, List, Optional, Sequence
 
 from fastapi import HTTPException, status
 from sqlmodel import select, col
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 from checkcheckserver.config import Config
 from checkcheckserver.log import get_logger
@@ -39,6 +41,7 @@ from checkcheckserver.api.access import (
 from checkcheckserver.db.checklist import CheckListCRUD
 from checkcheckserver.db.checklist_position import CheckListPositionCRUD
 from checkcheckserver.db.checklist_label import ChecklistLabelCRUD
+from checkcheckserver.db.checklist_image import CheckListImageCRUD
 from checkcheckserver.db.checklist_item import CheckListItemCRUD
 from checkcheckserver.item_tree import ItemTree, is_heading
 from checkcheckserver.model.checklist import CheckList, CheckListCopyRequest
@@ -47,6 +50,7 @@ from checkcheckserver.model.checklist_label import CheckListLabel
 from checkcheckserver.model.label import Label
 from checkcheckserver.db.label_share import LabelShareCRUD
 from checkcheckserver.api.label_share_reconcile import label_access_change
+from checkcheckserver.model.checklist_image import CheckListImage
 from checkcheckserver.model.checklist_item import CheckListItem
 from checkcheckserver.model.checklist_item_state import CheckListItemState
 from checkcheckserver.model.checklist_item_position import CheckListItemPosition
@@ -119,6 +123,44 @@ async def _resolve_item_ids(
                 detail=f"Item id '{taken_ids[0]}' already exists.",
             )
     return {item.id: wanted.get(item.id) or uuid.uuid4() for item in source_items}
+
+
+async def _stage_image_copies(
+    request: CheckListCopyRequest,
+    source_id: uuid.UUID,
+    target_id: uuid.UUID,
+    user_id: uuid.UUID,
+    session: AsyncSession,
+) -> None:
+    """The images of the copy. They count against the quota of the caller, but never
+    stop the copy."""
+    crud = CheckListImageCRUD(session)
+    images = await crud.list_for_checklist(source_id)
+    wanted = {i.id: request.image_ids[i.id] for i in images if i.id in request.image_ids}
+    if len(set(wanted.values())) != len(wanted):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="image_ids maps two images to the same id.",
+        )
+    if await crud.ids_taken(list(wanted.values())):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An id in image_ids already exists.",
+        )
+    for image in images:
+        session.add(
+            CheckListImage(
+                id=wanted.get(image.id) or uuid.uuid4(),
+                checklist_id=target_id,
+                uploader_id=user_id,
+                storage_key=image.storage_key,
+                mime_type=image.mime_type,
+                size=image.size,
+                width=image.width,
+                height=image.height,
+                index=image.index,
+            )
+        )
 
 
 async def _labels_for_copy(
@@ -258,6 +300,7 @@ async def copy_checklist(
                     checked=source_item.state.checked if keep_checked_state else False,
                 )
             )
+        await _stage_image_copies(request, source.id, card.id, user_id, session)
         for label in labels:
             session.add(
                 CheckListLabel(checklist_id=card.id, label_id=label.id, user_id=user_id)

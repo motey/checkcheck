@@ -923,6 +923,45 @@ class Config(BaseSettings):
         examples=[["/config/seed_data.yaml"]],
     )
 
+    # ── Images on cards ───────────────────────────────────────────────────────
+    IMAGE_STORAGE_DIR: str = Field(
+        default="./card_images",
+        title="Image folder",
+        description=(
+            "Folder for the images users put on cards. Must be writable by the server "
+            "process and belongs in the backup, together with the database. The Docker "
+            "image uses `/data/images`. Mount a volume there: without one, images stay "
+            "switched off, because they would be lost with the container."
+        ),
+        examples=["/data/images"],
+    )
+    IMAGE_MAX_FILE_SIZE_MB: int = Field(
+        default=20,
+        ge=1,
+        title="Maximum size of an image (MB)",
+        description=(
+            "Larger uploads are refused. The web app scales very large photos down before "
+            "it uploads them. A reverse proxy in front of the server may have a lower "
+            "limit of its own."
+        ),
+    )
+    IMAGE_MAX_PER_CARD: int = Field(
+        default=10,
+        ge=0,
+        title="Maximum images per card",
+        description="How many images one card can have. `0` switches images off.",
+    )
+    IMAGE_QUOTA_PER_USER_MB: Optional[int] = Field(
+        default=1024,
+        ge=0,
+        title="Image storage per user (MB)",
+        description=(
+            "How much space the images of one user may take. An image counts for the user "
+            "who uploaded it, also on a card of somebody else. The small previews are not "
+            "counted. Set to null for no limit."
+        ),
+    )
+
     # ── Export ────────────────────────────────────────────────────────────────
     EXPORT_CACHE_DIR: str = Field(
         default="./export_cache",

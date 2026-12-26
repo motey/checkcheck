@@ -366,4 +366,5 @@ dist
 local.sqlite-journal
 export.csv
 export_cache/
+card_images/
 CheckCheck/backend/tests/testdb.sqlite

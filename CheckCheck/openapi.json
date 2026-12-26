@@ -2510,7 +2510,7 @@
           "Checklist"
         ],
         "summary": "Duplicate Checklist",
-        "description": "Create a copy of a checklist owned by the caller: the name gets a '(copy)' suffix, the note, color, view settings and the caller's own labels are copied, and so are all items, in the same order and all unchecked. Shares, public links and reminders are not copied. Requires 'view' on the source. Idempotent when the body carries a client `id` for the new card (a replay returns the existing copy).",
+        "description": "Create a copy of a checklist owned by the caller: the name gets a '(copy)' suffix, the note, images, color, view settings and the caller's own labels are copied, and so are all items, in the same order and all unchecked. Shares, public links and reminders are not copied. Requires 'view' on the source. Idempotent when the body carries a client `id` for the new card (a replay returns the existing copy).",
         "operationId": "duplicate_checklist_api_checklist__checklist_id__duplicate_post",
         "security": [
           {
@@ -2576,7 +2576,7 @@
           "Checklist"
         ],
         "summary": "Move Checked Items",
-        "description": "Move every currently checked item of a checklist into a new checklist owned by the caller. The new card's name gets a '(done)' suffix and it gets the note, color, view settings and the caller's own labels of the source; the items keep their order and checked state and are removed (tombstoned) from the source. A subitem that is separated from its item by the move becomes a normal item. The headings of the affected sections are copied and stay in the source. Shares, public links and reminders are not copied. Requires 'edit' on the source (the same as deleting checked items). Idempotent when the body carries a client `id` for the new card: a replay returns the existing card and moves nothing again.",
+        "description": "Move every currently checked item of a checklist into a new checklist owned by the caller. The new card's name gets a '(done)' suffix and it gets the note, images, color, view settings and the caller's own labels of the source; the items keep their order and checked state and are removed (tombstoned) from the source. A subitem that is separated from its item by the move becomes a normal item. The headings of the affected sections are copied and stay in the source. Shares, public links and reminders are not copied. Requires 'edit' on the source (the same as deleting checked items). Idempotent when the body carries a client `id` for the new card: a replay returns the existing card and moves nothing again.",
         "operationId": "move_checked_items_api_checklist__checklist_id__items_move_checked_post",
         "security": [
           {
@@ -7660,6 +7660,537 @@
         }
       }
     },
+    "/api/checklist/{checklist_id}/image": {
+      "post": {
+        "tags": [
+          "Checklist Images"
+        ],
+        "summary": "Add Image",
+        "description": "Add an image to a card. The request body is the file itself (PNG, JPEG, WebP or GIF, recognised by its content), not a form. Metadata such as the position where a photo was taken is removed. Counts against the storage quota of the caller. A refusal has `detail.code`: `images_disabled`, `image_card_limit` (409), `image_too_large`, `image_quota_exceeded` (413) or `image_unsupported` (422).",
+        "operationId": "add_image_api_checklist__checklist_id__image_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "checklist_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Checklist Id"
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Client-generated id. Makes the call idempotent: a replay returns the existing image.",
+              "title": "Id"
+            },
+            "description": "Client-generated id. Makes the call idempotent: a replay returns the existing image."
+          },
+          {
+            "name": "index",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Place on the card, ascending. Omit to add it at the end.",
+              "title": "Index"
+            },
+            "description": "Place on the card, ascending. Omit to add it at the end."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckListImageRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "image/*": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/checklist/{checklist_id}/image/{image_id}": {
+      "patch": {
+        "tags": [
+          "Checklist Images"
+        ],
+        "summary": "Move Image",
+        "description": "Move an image to another place on its card.",
+        "operationId": "move_image_api_checklist__checklist_id__image__image_id__patch",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "checklist_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Checklist Id"
+            }
+          },
+          {
+            "name": "image_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Image Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckListImageUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckListImageRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Checklist Images"
+        ],
+        "summary": "Delete Image",
+        "description": "Remove an image from its card. Repeating it is not an error.",
+        "operationId": "delete_image_api_checklist__checklist_id__image__image_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "checklist_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Checklist Id"
+            }
+          },
+          {
+            "name": "image_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Image Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Checklist Images"
+        ],
+        "summary": "Get Image",
+        "description": "The full image.",
+        "operationId": "get_image_api_checklist__checklist_id__image__image_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "checklist_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Checklist Id"
+            }
+          },
+          {
+            "name": "image_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Image Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The image.",
+            "content": {
+              "image/*": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/checklist/{checklist_id}/image/{image_id}/preview/{size}": {
+      "get": {
+        "tags": [
+          "Checklist Images"
+        ],
+        "summary": "Get Image Preview",
+        "description": "A small WebP version of an image. `size` is the longer edge in px: 160, 320, 480, 640, 960. Small images are not enlarged.",
+        "operationId": "get_image_preview_api_checklist__checklist_id__image__image_id__preview__size__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "checklist_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Checklist Id"
+            }
+          },
+          {
+            "name": "image_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Image Id"
+            }
+          },
+          {
+            "name": "size",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Size"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The image.",
+            "content": {
+              "image/*": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public/checklist/{token}/image/{image_id}": {
+      "get": {
+        "tags": [
+          "Checklist Images"
+        ],
+        "summary": "Get Public Image",
+        "description": "The full image of a publicly shared card (anonymous).",
+        "operationId": "get_public_image_api_public_checklist__token__image__image_id__get",
+        "parameters": [
+          {
+            "name": "image_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Image Id"
+            }
+          },
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          },
+          {
+            "name": "share_grant",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Share Grant"
+            }
+          },
+          {
+            "name": "x-share-grant",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Share-Grant"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The image.",
+            "content": {
+              "image/*": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/public/checklist/{token}/image/{image_id}/preview/{size}": {
+      "get": {
+        "tags": [
+          "Checklist Images"
+        ],
+        "summary": "Get Public Image Preview",
+        "description": "A small WebP version of an image of a publicly shared card (anonymous).",
+        "operationId": "get_public_image_preview_api_public_checklist__token__image__image_id__preview__size__get",
+        "parameters": [
+          {
+            "name": "image_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Image Id"
+            }
+          },
+          {
+            "name": "size",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Size"
+            }
+          },
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          },
+          {
+            "name": "share_grant",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Share Grant"
+            }
+          },
+          {
+            "name": "x-share-grant",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Share-Grant"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The image.",
+            "content": {
+              "image/*": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/user/me/image-storage": {
+      "get": {
+        "tags": [
+          "Checklist Images"
+        ],
+        "summary": "Get My Image Storage",
+        "description": "How much of the storage quota for images the caller uses.",
+        "operationId": "get_my_image_storage_api_user_me_image_storage_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImageStorageUsage"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/sync": {
       "get": {
         "tags": [
@@ -8574,6 +9105,14 @@
             "type": "array",
             "title": "Private Label Ids",
             "description": "Those of `labels` that only the caller sees on this card, also when the label is shared: the caller attached them, the owner of the card did not. Always empty on the caller's own cards."
+          },
+          "images": {
+            "items": {
+              "$ref": "#/components/schemas/CheckListImageRead"
+            },
+            "type": "array",
+            "title": "Images",
+            "description": "The images on the card, in their order."
           }
         },
         "type": "object",
@@ -8585,7 +9124,8 @@
           "color",
           "position",
           "labels",
-          "private_label_ids"
+          "private_label_ids",
+          "images"
         ],
         "title": "CheckListApiWithSubObj"
       },
@@ -8655,6 +9195,18 @@
             "type": "object",
             "title": "Item Ids",
             "description": "Optional map from a source item id to the id its copy gets. Items not in the map get a server-generated id; keys that are not copied items of the source card are ignored."
+          },
+          "image_ids": {
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "type": "object",
+            "title": "Image Ids",
+            "description": "The same for the images of the source card, which are all copied."
           }
         },
         "type": "object",
@@ -8700,6 +9252,64 @@
         ],
         "title": "CheckListCountsPublic",
         "description": "Aggregate card counts for the sidebar badges (one request, no N+1). Every\ncount is access-scoped to the caller and, except ``archived``, excludes\narchived cards. ``labels`` maps each of the caller's label ids to the number\nof its non-archived cards (labels with no cards are omitted)."
+      },
+      "CheckListImageRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "mime_type": {
+            "type": "string",
+            "title": "Mime Type",
+            "description": "Type of the full image. Previews are WebP."
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size",
+            "description": "Size of the full image in bytes."
+          },
+          "width": {
+            "type": "integer",
+            "title": "Width",
+            "description": "Width of the full image in px."
+          },
+          "height": {
+            "type": "integer",
+            "title": "Height",
+            "description": "Height of the full image in px."
+          },
+          "index": {
+            "type": "number",
+            "title": "Index",
+            "description": "Place on the card, ascending."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "mime_type",
+          "size",
+          "width",
+          "height",
+          "index"
+        ],
+        "title": "CheckListImageRead"
+      },
+      "CheckListImageUpdate": {
+        "properties": {
+          "index": {
+            "type": "number",
+            "title": "Index",
+            "description": "New place on the card, ascending."
+          }
+        },
+        "type": "object",
+        "required": [
+          "index"
+        ],
+        "title": "CheckListImageUpdate"
       },
       "CheckListItemCreateAPI": {
         "properties": {
@@ -9785,6 +10395,33 @@
         ],
         "title": "HealthCheckReport"
       },
+      "ImageStorageUsage": {
+        "properties": {
+          "used": {
+            "type": "integer",
+            "title": "Used",
+            "description": "Bytes used by the caller's images. An image that was copied along with a card counts once."
+          },
+          "quota": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quota",
+            "description": "Bytes the caller may use, null: no limit."
+          }
+        },
+        "type": "object",
+        "required": [
+          "used",
+          "quota"
+        ],
+        "title": "ImageStorageUsage"
+      },
       "InviteRead": {
         "properties": {
           "checklist_id": {
@@ -10823,6 +11460,21 @@
             ],
             "title": "Vapid Public Key",
             "description": "The instance's VAPID public key, base64url-encoded. Not a secret; the client needs it as the applicationServerKey when subscribing. Either the configured key or the one this instance generated for itself on first boot. Null when push_enabled is false, and on the rare instance where the key could not be resolved at startup (the server log says why)."
+          },
+          "images_enabled": {
+            "type": "boolean",
+            "title": "Images Enabled",
+            "description": "Whether images can be added to cards. When false, hide the buttons for it. Existing images are still shown."
+          },
+          "image_max_file_size": {
+            "type": "integer",
+            "title": "Image Max File Size",
+            "description": "Largest accepted image file in bytes."
+          },
+          "image_max_per_card": {
+            "type": "integer",
+            "title": "Image Max Per Card",
+            "description": "How many images one card can have."
           }
         },
         "type": "object",
@@ -10838,7 +11490,10 @@
           "server_version",
           "email_enabled",
           "webhook_enabled",
-          "push_enabled"
+          "push_enabled",
+          "images_enabled",
+          "image_max_file_size",
+          "image_max_per_card"
         ],
         "title": "PublicConfig",
         "description": "The subset of server feature flags the web client needs to decide which\nsharing UI to render. Mirrors the like-named ``Config`` switches."
