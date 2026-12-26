@@ -5,6 +5,8 @@ on [Keep a Changelog](https://keepachangelog.com/); dates are ISO-8601.
 
 ## [Unreleased]
 
+## [1.2.0-beta.3] - 2026-12-27
+
 Cards can have images. There is one database migration, which runs by itself at the first
 start. **To switch images on, add a volume for them**, see the
 [upgrade notes](docs/UPGRADING.md).
