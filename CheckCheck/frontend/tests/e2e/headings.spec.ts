@@ -229,6 +229,47 @@ test.describe("headings", () => {
     await expect(row(dialog, "Rest").locator("[data-testid=section-open-count]")).toHaveText("2 items");
   });
 
+  test.describe("with animations", () => {
+    test.use({ reducedMotion: "no-preference" });
+
+    test("the items fold away around the dragged heading and come back", async ({ page }) => {
+      const card = await makeCard(page, "Milk #Bath Bag -Soap Towel #Food Bread #Rest Pen");
+      const dialog = await openCard(page, card.name);
+      await expect.poll(() => shownOutline(dialog)).toBe("Milk #Bath Bag -Soap Towel #Food Bread #Rest Pen");
+      const items = dialog.locator("[data-testid=item-row]:visible");
+      const food = row(dialog, "Food");
+
+      await food.hover();
+      const handle = (await food.locator(".list-item-drag-handle").boundingBox())!;
+      const x = handle.x + handle.width / 2;
+      const y = handle.y + handle.height / 2;
+      const before = (await food.boundingBox())!;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 2, y + 6, { steps: 5 });
+      await expect(items).toHaveCount(0);
+      expect(Math.abs((await food.boundingBox())!.y - before.y)).toBeLessThan(2);
+      await expect(row(dialog, "Bath").locator("[data-testid=section-open-count]")).toHaveText("3 items");
+
+      const bath = (await row(dialog, "Bath").boundingBox())!;
+      await page.mouse.move(x, bath.y + bath.height * 0.2, { steps: 20 });
+      await page.mouse.up();
+      await expect.poll(() => shownOutline(dialog)).toBe("Milk #Food Bread #Bath Bag -Soap Towel #Rest Pen");
+      await expect.poll(() => serverOutline(page, card.id)).toBe("Milk #Food Bread #Bath Bag -Soap Towel #Rest Pen");
+      // Nothing of the animation is left behind.
+      await expect
+        .poll(() =>
+          food.locator("xpath=ancestor::ul[1]").evaluate((list: HTMLElement) =>
+            [list, ...(Array.from(list.children) as HTMLElement[])]
+              .filter((el) => el.style.overflow || el.style.overflowAnchor || el.style.paddingTop || el.style.paddingBottom || el.getAnimations().length)
+              .length
+          )
+        )
+        .toBe(0);
+      await expect(dialog.locator("[data-testid=section-open-count]")).toHaveCount(0);
+    });
+  });
+
   test("the section menu only touches its own section", async ({ page }) => {
     const card = await makeCard(page, "Milk* #Bath Bag -Soap #Food Bread");
     const dialog = await openCard(page, card.name);

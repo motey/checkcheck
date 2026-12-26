@@ -2,7 +2,7 @@
   <ul ref="ItemsView" class="px-0 py-0 sm:px-0 sm:py-0 md:px-0 md:py-0 lg:px-0 lg:py-0">
     <!-- v-show, not a class: FormKit puts its own classes on the <li>, and a class
          binding would wipe them. -->
-    <li v-for="item in draggableItems" :key="item.id" v-show="!hiddenWhileDragging.has(item.id)"
+    <li v-for="item in draggableItems" :key="item.id" v-show="!foldedRows.has(item.id)" :data-row-id="item.id"
       :aria-level="levelOf(item.id) + 1"
       class="px-0 py-0 sm:px-0 sm:py-0 md:px-0 md:py-0 lg:px-0 lg:py-0">
       <!-- The row itself is the surface's business: the authed card wraps
@@ -27,8 +27,8 @@
 // store and performs no write. It takes the items to show and emits `reorder`
 // with the dropped order for the surface to persist however it persists things.
 import { useDragAndDrop } from "@formkit/drag-and-drop/vue";
-import { animations } from "@formkit/drag-and-drop";
-import { computed, ref } from "vue";
+import { animations, parents, type DragState } from "@formkit/drag-and-drop";
+import { computed, provide, ref } from "vue";
 import type { PropType } from "vue";
 import { isHeading, type ItemRow } from "@/utils/itemTree";
 
@@ -63,7 +63,18 @@ const levelOf = (id: string) => rowsById.value.get(id)?.level ?? 0;
 // Rows folded away until the drop. An item takes its subitems along, so they must not
 // stay behind as if they did not. While a heading is dragged all items are hidden: what
 // remains are the headings, and every place between them is a section border.
-const hiddenWhileDragging = ref<ReadonlySet<string>>(new Set());
+const { folded: foldedRows, fold, unfold } = useDragFold({
+  list: () => ItemsView.value,
+  rowOf: (id) => ItemsView.value?.querySelector<HTMLElement>(`:scope > [data-row-id="${CSS.escape(id)}"]`),
+  setSorting: (enabled) => {
+    const config = ItemsView.value && parents.get(ItemsView.value)?.config;
+    if (config) config.sortable = enabled;
+  },
+});
+
+// While the sections are folded away, their headings say how many items they have.
+const sectionDrag = ref(false);
+provide("sectionDrag", sectionDrag);
 
 watchEffect(() => {
   void dropCount.value;
@@ -105,6 +116,29 @@ function idsToFold(id: string): Set<string> {
   return ids;
 }
 
+function onDragStarted(id: string) {
+  dragInProgress = true;
+  const folded = idsToFold(id);
+  // Not in the same tick: browsers cancel a native drag when the layout changes
+  // during dragstart.
+  if (!folded.size) return;
+  setTimeout(() => {
+    if (!dragInProgress) return;
+    sectionDrag.value = props.rows.some((row) => row.item.id === id && isHeading(row.item));
+    void fold(folded, id);
+  });
+}
+
+// Not the `onDragstart` option: the library calls that for mouse drags only. This
+// event comes for touch drags as well.
+const dragStartPlugin = (list: HTMLElement) => ({
+  setup() {
+    parents.get(list)?.on("dragStarted", (state) => {
+      onDragStarted(((state as DragState<CheckListItemType>).draggedNode.data.value).id);
+    });
+  },
+});
+
 const [ItemsView, draggableItems] = useDragAndDrop(checklistItems, {
   dragHandle: ".list-item-drag-handle",
   // Touch reorder inside the (transformed) editor modal: mirror the board-card
@@ -120,25 +154,20 @@ const [ItemsView, draggableItems] = useDragAndDrop(checklistItems, {
   longPress: true,
   longPressDuration: 250,
   longPressClass: "list-item-longpress",
-  onDragstart: (event) => {
-    dragInProgress = true;
-    const id = (event.draggedNode.data.value as CheckListItemType).id;
-    const folded = idsToFold(id);
-    // Not in the same tick: browsers cancel a native drag when the layout changes
-    // during dragstart.
-    if (folded.size) setTimeout(() => { if (dragInProgress) hiddenWhileDragging.value = folded; });
-  },
   onDragend: (event) => {
+    // The library reports a cancelled touch drag twice.
+    if (!dragInProgress) return;
     dragInProgress = false;
-    hiddenWhileDragging.value = new Set();
+    sectionDrag.value = false;
     const draggedItem = event.draggedNode.data.value as CheckListItemType;
     const allItems = event.values as CheckListItemType[];
     // A copy: resetting the list below would change the order the surface gets.
     emit("reorder", [...allItems], draggedItem);
     dropCount.value++;
+    void unfold(draggedItem.id);
   },
   draggable: (el) => props.enableDrag && !(el && el.classList.contains('no-drag')),
-  plugins: [animations()],
+  plugins: [animations(), dragStartPlugin],
 });
 </script>
 

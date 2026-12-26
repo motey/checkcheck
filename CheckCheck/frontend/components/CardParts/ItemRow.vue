@@ -96,7 +96,7 @@
         <UIcon name="i-lucide-check-check" class="w-4 h-4" />All done
       </span>
       <span
-        v-else-if="item.collapsed && counts"
+        v-else-if="(item.collapsed || sectionDrag) && counts"
         data-testid="section-open-count"
         class="flex-none self-center text-xs font-normal opacity-70"
       >
@@ -215,6 +215,9 @@ const heading = computed(() => isHeading(props.item));
 const openCount = computed(() => (props.counts ? props.counts.total - props.counts.checked : 0));
 const allDone = computed(() => heading.value && !!props.counts?.total && openCount.value === 0);
 const placeholder = computed(() => (heading.value ? "Heading" : "Enter some text..."));
+
+// Set by CardPartsItemList while a section is dragged: its items are out of view then.
+const sectionDrag = inject("sectionDrag", ref(false));
 
 const hover = ref(false);
 const textFocused = ref(false);
