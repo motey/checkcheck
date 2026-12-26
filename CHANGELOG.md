@@ -5,8 +5,21 @@ on [Keep a Changelog](https://keepachangelog.com/); dates are ISO-8601.
 
 ## [Unreleased]
 
+### Added
+
+- **Indent and outdent items by dragging.** Drag the handle of an item to the right to
+  make it a subitem, or to the left to make it a normal item again, in place or while
+  moving it up or down. "Indent" and "Outdent" in the ⋮ menu are still there.
+  - The item it will belong to is highlighted, and two lines show the two levels, with
+    the current one stronger. The row shows the result before the drop.
+  - On Android phones a short vibration tells when the level changes.
+  - It works with the mouse and by touch, and on public links with edit rights.
+
 ### Changed
 
+- **A single item dropped into a group of subitems joins it.** It used to land behind
+  the group. An item that has subitems itself still lands behind it, unless it is
+  dragged to the right.
 - **Moving a section is easier to follow.** While you drag a heading, the items fold
   away smoothly and every heading shows how many items it has. After the drop they
   come back. The heading stays under the pointer.
@@ -15,6 +28,8 @@ on [Keep a Changelog](https://keepachangelog.com/); dates are ISO-8601.
 
 ### Fixed
 
+- A cancelled drag of an item or heading no longer changes the list. Pressing Escape, or
+  the phone taking over the touch, used to save what was shown at that moment.
 - On touch screens, dragging a heading or an item with subitems did not fold away the
   items that move along, and a change from another device could reset the list in the
   middle of a drag.

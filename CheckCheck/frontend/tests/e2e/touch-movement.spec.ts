@@ -314,7 +314,11 @@ test.describe("touch movement", () => {
     await touchDrag(page, rows.nth(0), {
       dx: 40,
       toY: last.y + last.height * 0.8,
-      beforeDrop: () => showsParent("Map"),
+      beforeDrop: async () => {
+        await showsParent("Map");
+        // The row under the finger sticks out on the right, the page must not grow.
+        expect(await page.evaluate(() => innerWidth)).toBe(page.viewportSize()!.width);
+      },
     });
     await expect(highlighted).toHaveCount(0);
     await expect.poll(outline).toBe("Soap Map -Bag");
@@ -346,5 +350,60 @@ test.describe("touch movement", () => {
     await touchDrag(page, rows.nth(0), { toY: bottom.y + bottom.height * 0.8 });
     await expect.poll(outline).toBe("Soap Bag Map");
     expect(await buzzes()).toEqual([]);
+  });
+
+  test("the public link viewer indents by touch, only with edit rights", async ({ page, browser }) => {
+    const cl = await apiPost(page, "/api/checklist", { name: `Touch-Public-${Date.now()}` });
+    cleanup.push(cl.id);
+    for (const text of ["Bag", "Soap", "Map"]) await apiPost(page, `/api/checklist/${cl.id}/item`, { text });
+    const outline = async () =>
+      (await (await page.request.get(`/api/checklist/${cl.id}/item?limit=999`)).json()).items
+        .map((i: any) => `${"-".repeat(i.position.indentation)}${i.text}`)
+        .join(" ");
+    const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+    const anon = await context.newPage();
+    try {
+      const buzzes = await recordBuzzes(anon);
+      const writes: string[] = [];
+      anon.on("request", (r) => {
+        if (r.method() !== "GET" && r.url().includes("/item")) writes.push(r.url());
+      });
+      const list = anon.locator("[data-testid=public-unchecked-items]");
+      const rows = list.locator("li:not(#dnd-dragged-node-clone) [data-testid=item-row]");
+      const texts = rows.locator("[data-testid=item-text-rendered]");
+      const highlighted = anon.locator("[data-drop-parent]");
+      const open = async (permission: string) => {
+        const { token } = await apiPost(page, `/api/checklist/${cl.id}/public-links`, { permission });
+        await anon.goto(`/p/${token}`);
+        await expect(rows).toHaveCount(3);
+      };
+
+      await open("check");
+      await expect(list.locator(".list-item-drag-handle")).toHaveCount(0);
+
+      await open("edit");
+      const below = (await rows.nth(2).boundingBox())!;
+      const shown = async () => {
+        await expect(highlighted.locator("[data-testid=item-text-rendered]")).toHaveText("Map");
+        await expect(list).toHaveAttribute("data-guide-0", "possible");
+        await expect(list).toHaveAttribute("data-guide-1", "active");
+      };
+      const move = { dx: 40, toY: below.y + below.height * 0.8, beforeDrop: shown };
+      await touchDrag(anon, rows.nth(0), { ...move, end: "pointercancel" });
+      await expect(texts).toHaveText(["Bag", "Soap", "Map"]);
+      await expect(highlighted).toHaveCount(0);
+      expect(await buzzes()).toEqual([10]);
+
+      await touchDrag(anon, rows.nth(0), move);
+      await expect.poll(outline).toBe("Soap Map -Bag");
+      await expect(highlighted).toHaveCount(0);
+      await expect(list).not.toHaveAttribute("data-guide-1");
+      expect(await buzzes()).toEqual([10]);
+      // Only the second drag.
+      expect(writes).toHaveLength(1);
+    } finally {
+      await anon.goto("about:blank").catch(() => {});
+      await context.close();
+    }
   });
 });

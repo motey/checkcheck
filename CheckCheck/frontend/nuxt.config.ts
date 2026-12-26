@@ -173,7 +173,9 @@ export default defineNuxtConfig({
       // keyboard opens, so plain CSS heights end at the keyboard edge instead of
       // behind it. iOS Safari ignores it; composables/useVisualViewport.ts
       // covers that side (docs/plans/MOBILE_EDITOR.md, M1).
-      viewport: "width=device-width, initial-scale=1, interactive-widget=resizes-content",
+      // `minimum-scale`: the row under the finger sticks out of the page when it is
+      // dragged to the right, and Chromium would make the whole page wider.
+      viewport: "width=device-width, initial-scale=1, minimum-scale=1, interactive-widget=resizes-content",
       meta: [
         { name: "theme-color", content: "#FBBF24" },
         // Standalone launch hints. `@vite-pwa/nuxt` only adds the manifest link

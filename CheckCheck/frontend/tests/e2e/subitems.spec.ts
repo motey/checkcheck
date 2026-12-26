@@ -313,8 +313,8 @@ test.describe("subitems", () => {
   });
 
   /** The guide lines as painted, for normal items and for subitems: "strong", "faint" or "none". */
-  const guides = (root: Locator) =>
-    root.locator("ul.item-list").first().evaluate((list) =>
+  const guides = (root: Locator, list = 0) =>
+    root.locator("ul.item-list").nth(list).evaluate((list) =>
       ["--guide-0", "--guide-1"]
         .map((name) => parseFloat(getComputedStyle(list).getPropertyValue(name)))
         .map((alpha) => (alpha === 0 ? "none" : alpha > 40 ? "strong" : "faint"))
@@ -385,6 +385,31 @@ test.describe("subitems", () => {
     await page.mouse.up();
   });
 
+  test("a drag in the checked list shows highlight and lines there only", async ({ page }) => {
+    const card = await makeCard(page, "Bag -Soap* Map* Tea* Tent");
+    const dialog = await openCard(page, card.name);
+    await expect.poll(() => shownOutline(dialog)).toBe("Bag Tent (Bag) -Soap* Map* Tea*");
+
+    // Not the row of Bag in the open list, but the line that stands for it here.
+    await dragSideways(page, row(dialog, "Map"), 40, undefined, false);
+    expect(await highlighted(dialog)).toEqual(["(Bag)"]);
+    await expect.poll(() => guides(dialog, 1)).toBe("faint strong");
+    expect(await guides(dialog, 0)).toBe("none none");
+    await page.mouse.up();
+    await expect.poll(() => highlighted(dialog)).toEqual([]);
+    await expect.poll(() => guides(dialog, 1)).toBe("none none");
+    await expect.poll(() => serverOutline(page, card.id)).toBe("Bag -Soap* -Map* Tea* Tent");
+
+    await dragSideways(page, row(dialog, "Map"), -40, row(dialog, "Tea"), false);
+    expect(await highlighted(dialog)).toEqual([]);
+    await expect.poll(() => guides(dialog, 1)).toBe("strong faint");
+    await page.mouse.move(0, 0);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => guides(dialog, 1)).toBe("none none");
+    await expect.poll(() => shownOutline(dialog)).toBe("Bag Tent (Bag) -Soap* -Map* Tea*");
+    await page.mouse.up();
+  });
+
   test("no lines while a heading is dragged", async ({ page }) => {
     const card = await makeCard(page, "Bag Soap");
     await post(page, `/api/checklist/${card.id}/item`, { kind: "heading", text: "Bath" });
@@ -395,6 +420,9 @@ test.describe("subitems", () => {
     // It is being dragged: it has changed places.
     await expect(dialog.locator("ul.item-list > li").nth(1)).toContainText("Bath");
     expect(await guides(dialog)).toBe("none none");
+    // Cancelled: it goes back.
+    await page.keyboard.press("Escape");
+    await expect(dialog.locator("ul.item-list > li").nth(2)).toContainText("Bath");
     await page.mouse.up();
   });
 
@@ -428,6 +456,25 @@ test.describe("subitems", () => {
       await expect.poll(() => shownOutline(viewed)).toBe("Bag -Soap Map");
       await expect(viewed.locator("[data-testid=item-menu]")).toHaveCount(0);
 
+      const writes: string[] = [];
+      anon.on("request", (r) => {
+        if (r.method() !== "GET" && r.url().includes("/item")) writes.push(`${r.method()} ${r.url()}`);
+      });
+      // Without edit rights there is no handle, and the row itself cannot be dragged.
+      for (const permission of ["view", "check"]) {
+        await anon.goto(`/p/${await link(permission)}`);
+        await expect.poll(() => shownOutline(viewed)).toBe("Bag -Soap Map");
+        await expect(viewed.locator(".list-item-drag-handle")).toHaveCount(0);
+        const map = (await row(viewed, "Map").boundingBox())!;
+        await anon.mouse.move(map.x + map.width / 2, map.y + map.height / 2);
+        await anon.mouse.down();
+        await anon.mouse.move(map.x + map.width / 2 + 40, map.y - map.height, { steps: 15 });
+        expect(await guides(viewed)).toBe("none none");
+        await anon.mouse.up();
+        await expect.poll(() => shownOutline(viewed)).toBe("Bag -Soap Map");
+      }
+      expect(writes).toEqual([]);
+
       await anon.goto(`/p/${await link("edit")}`);
       const items = anon.locator("[data-testid=public-items]");
       await menu(items, "Map", "Indent");
@@ -437,8 +484,15 @@ test.describe("subitems", () => {
       expect(await dragSideways(anon, row(items, "Map"), 40, undefined, false)).toBe("1");
       expect(await highlighted(items)).toEqual(["Bag"]);
       await expect.poll(() => guides(items)).toBe("faint strong");
+      // Cancelled first: nothing is written.
+      writes.length = 0;
+      await anon.keyboard.press("Escape");
+      await expect.poll(() => guides(items)).toBe("none none");
+      await expect.poll(() => shownOutline(items)).toBe("Bag -Soap Map");
       await anon.mouse.up();
+      await dragSideways(anon, row(items, "Map"), 40);
       await expect.poll(() => serverOutline(page, card.id)).toBe("Bag -Soap -Map");
+      expect(writes).toHaveLength(1);
       await row(items, "Bag").getByRole("checkbox").click();
       await expect.poll(() => serverOutline(page, card.id)).toBe("Bag* -Soap* -Map*");
       await expect.poll(() => shownOutline(items)).toBe("Bag* -Soap* -Map*");

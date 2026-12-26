@@ -264,6 +264,11 @@ async function drag(page, source, target, targetYFraction = 0.8) {
 }
 ```
 
+For **items** keep the x of the handle (`src.x + src.width / 2`) in the last move:
+24 px sideways indents or outdents the item. See `dragSideways()` in
+`subitems.spec.ts` for that gesture, and `touchDrag()` in `touch-movement.spec.ts`
+for touch.
+
 `targetYFraction = 0.8` → drop AFTER the target.  `0.2` → drop BEFORE.
 
 After a drag always wait for the move API:
