@@ -1,3 +1,5 @@
+import { PREVIEW_CACHE } from "./utils/previewCache";
+
 // https://nuxt.com/docs/api/configuration/nuxt-config
 export default defineNuxtConfig({
   future: {
@@ -171,6 +173,19 @@ export default defineNuxtConfig({
       cleanupOutdatedCaches: true,
       // No runtimeCaching entry for `/api` on purpose: unmatched requests fall
       // through to the network and fail cleanly offline (never served stale).
+      // The one exception: previews of card images, so a card seen before keeps them
+      // offline. An image never changes. Not for public links, those are online only.
+      runtimeCaching: [
+        {
+          urlPattern: /\/api\/checklist\/[^/]+\/image\/[^/]+\/preview\/\d+$/,
+          handler: "CacheFirst",
+          options: {
+            cacheName: PREVIEW_CACHE,
+            cacheableResponse: { statuses: [200] },
+            expiration: { maxEntries: 600, purgeOnQuotaError: true },
+          },
+        },
+      ],
       // System notifications (chunk P2): push/notificationclick/pushsubscriptionchange
       // listeners, imported into this same generated worker rather than
       // registering a second one.

@@ -15,6 +15,7 @@ import { useOutbox } from "@/composables/useOutbox";
 import { useSyncNotices } from "@/composables/useSyncNotices";
 import { setConnectivity } from "@/utils/connectivity";
 import { __resetTabCursorForTests, applyDelta, clearLocalState } from "@/utils/localSnapshot";
+import { useImageSrc } from "@/composables/useImageSrc";
 import * as photoDb from "@/utils/photoDb";
 
 const UPLOAD = "post /api/checklist/{checklist_id}/image";
@@ -252,6 +253,48 @@ it("a copy has the images of its source, under the ids the server is told", asyn
   await vi.waitFor(() => expect(useOutbox().pendingCount.value).toBe(0));
   const [request] = requests("post /api/checklist/{checklist_id}/duplicate");
   expect(request.body.image_ids).toEqual({ a: copy.images[0]!.id, [queued!]: copy.images[1]!.id });
+});
+
+describe("the address of an image", () => {
+  const { srcOf } = useImageSrc({ checklistId: "C" });
+  beforeEach(() => {
+    // jsdom has no object URLs.
+    let n = 0;
+    URL.createObjectURL = () => `blob:${n++}`;
+    URL.revokeObjectURL = vi.fn();
+  });
+
+  it("is the photo on this device until the upload is through", async () => {
+    setConnectivity(false);
+    await store.addImage("C", photo());
+    const id = images()[0]!;
+    expect(srcOf(id, 160)).toBeNull(); // still reading
+    await vi.waitFor(() => expect(srcOf(id, 160)).toBe("blob:0"));
+    expect(srcOf(id)).toBe("blob:0");
+    const copy = await store.duplicate("C");
+    expect(srcOf(copy.images[0]!.id, 160)).toBe("blob:0");
+
+    setConnectivity(true);
+    await vi.waitFor(() => expect(srcOf(id, 160)).toBe(`/api/checklist/C/image/${id}/preview/160`));
+    await clearLocalState();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:0");
+  });
+
+  it("is the image of the source card for a queued copy", async () => {
+    store.checkLists = [card("C", [image("a", 0)])];
+    setConnectivity(false);
+    const copy = await store.duplicate("C");
+    const { srcOf: ofCopy } = useImageSrc({ checklistId: copy.id });
+    expect(ofCopy(copy.images[0]!.id, 160)).toBe("/api/checklist/C/image/a/preview/160");
+  });
+
+  it("is the server when the photo is not here", async () => {
+    setConnectivity(false);
+    await store.addImage("C", photo());
+    const id = images()[0]!;
+    await photoDb.clearPhotos();
+    await vi.waitFor(() => expect(srcOf(id)).toBe(`/api/checklist/C/image/${id}`));
+  });
 });
 
 it("a server reset keeps a photo that waits for its upload", async () => {

@@ -24,6 +24,7 @@ import { compareLabels } from "@/utils/labelRules";
 import { emitLabelsChanged } from "@/utils/labelChanges";
 import { httpStatusOf } from "@/utils/outbox";
 import { useOutbox } from "@/composables/useOutbox";
+import { clearPreviewCache } from "@/utils/previewCache";
 import { unsubscribePushLocally } from "@/utils/pushLifecycle";
 
 // ── Store snapshot registry (WI-6) ───────────────────────────────────────────
@@ -193,6 +194,7 @@ export async function reconcileAccount(pinia: Pinia, userId: string): Promise<bo
     // Someone else logged in on this browser — invalidate everything the previous
     // user left behind before it is read or drained under the new session.
     await dropSnapshot(); // clears snapshot + cursor
+    await clearPreviewCache();
     tabCursor = 0; // since=0 pull
     try {
       await useOutbox().clearAll();
@@ -222,6 +224,7 @@ export async function reconcileAccount(pinia: Pinia, userId: string): Promise<bo
  */
 export async function clearLocalState(): Promise<void> {
   await dropSnapshot();
+  await clearPreviewCache();
   tabCursor = 0;
   clearOwnWrites();
   try {

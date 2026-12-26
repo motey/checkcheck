@@ -6,7 +6,7 @@ Branch: `feat/issue-49-card-images`, based on `release/1.2.0-beta.2`. Started 20
 |---|---|---|
 | B1 | storage, processing, table, API, change feed, copy, quota, clean-up, backend tests | done 2026-12-26 |
 | F1 | client: types, rules, image preparation, local photo store, outbox, delta, store actions, unit tests | done 2026-12-26 |
-| F2 | board: cover, gallery, viewer, public link, offline cache for previews | open |
+| F2 | board: cover, gallery, viewer, public link, offline cache for previews | done |
 | F3 | editor: add (picker, camera, drop, paste), reorder, remove, quota in the settings | open |
 | R1 | E2E, user docs, changelog, screenshots, phone check by Tim | open |
 
@@ -121,12 +121,20 @@ mention next to the MIT licence of the app. The development seed data has no ima
 * Store actions in `stores/checklist.ts`: `addImage`, `moveImage`, `removeImage`. `addImage`
   takes the result of `prepareImage` and throws an `ImageProblem`.
 
-**F2**
-* `CardParts/ImageArea.vue` for card and public link, viewer as an overlay. Exactly one
-  image: cover above the title, aspect ratio limited. Two or more: gallery below the notes.
+**F2** (done)
+* `CardParts/ImageArea.vue` for card and public link. Exactly one image: cover above the
+  title, aspect ratio limited. Two or more: gallery below the notes, four tiles at most.
   `width` and `height` reserve the space, so the board does not jump while loading.
-* The service worker keeps loaded previews (cache first, limited number). `/api` is excluded
-  there today. The cache has to be cleared on account switch and logout.
+* `CardParts/ImageTile.vue` is one preview. It picks the size for its box and falls back to
+  other sizes, so offline an image seen on the board also shows in the open card.
+* `CardParts/ImageViewer.vue`: arrow keys, Esc, swipe (sideways, down to close), download,
+  delete with a question. Offline it shows the preview.
+* `composables/useImageSrc.ts` decides between server, photo on this device and source card
+  of a queued copy. `utils/photoUrls.ts` holds the object URLs of the photos.
+* The service worker keeps previews of the own cards (cache first, 600 at most), never
+  those of public links and never full images. `utils/previewCache.ts` clears them on
+  account switch and logout.
+* Tests: `card-images.spec.ts`, `touch-images.spec.ts` (E2E), `cardImagesStore.spec.ts`.
 
 **F3**
 * Buttons in editor and card footer, hidden if `images_enabled` is false or the user may not

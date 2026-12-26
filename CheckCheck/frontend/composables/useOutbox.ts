@@ -17,6 +17,7 @@ import {
   type QueuedImageSource,
 } from "@/utils/outbox";
 import { ImageProblem } from "@/utils/imageProblems";
+import { forgetPhotoUrls } from "@/utils/photoUrls";
 import { clearPhotos, prunePhotos, readPhoto, removePhotos } from "@/utils/photoDb";
 import { recordOwnWrite, type EditGuard } from "@/utils/editGuard";
 import { createOutboxStore, loadStoredOps } from "@/utils/outboxDb";
@@ -192,6 +193,7 @@ export const useOutbox = createSharedComposable(() => {
      * user's session never drains the previous user's queued writes.
      */
     clearAll: async (): Promise<void> => {
+      forgetPhotoUrls();
       await Promise.all([engine.reset(), clearPhotos()]);
     },
     /**

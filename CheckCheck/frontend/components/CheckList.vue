@@ -16,6 +16,17 @@
     class="checklist group/card relative list-drag-handle textareas-inherit-color flex flex-col gap-1 transition-shadow"
   >
 
+    <!-- One image: a cover over the full width of the card, so it leaves the padding. In
+         the open card it is inside the scrolling part instead, see below. -->
+    <CardPartsImageArea
+      v-if="previewModeActive"
+      place="top"
+      :images="images"
+      :access="imageAccess"
+      class="-mx-3 -mt-3 mb-1 w-auto! rounded-t-[calc(var(--radius-xl)-1px)] sm:-mx-4 sm:-mt-4 sm:mb-2"
+      @open="(id: string) => (openImageId = id)"
+    />
+
     <!-- Full-screen editor on phones (mobile editor M2): a header bar with the
          caller's close control on the left (slot) and pin plus sync state on
          the right, all 44px targets. Nothing here is absolutely positioned. -->
@@ -31,7 +42,7 @@
     <template v-else>
       <!-- In the editor the modal renders its own close button at top-right, so
            shift the pin left of it; on board previews there is no close button. -->
-      <CheckListFooterButtonPin :checkListId="checkListId" :scrollIntoViewOnPin="previewModeActive" :class="['absolute top-2 z-10', editModeActive ? 'right-10' : 'right-2']" />
+      <CheckListFooterButtonPin :checkListId="checkListId" :scrollIntoViewOnPin="previewModeActive" :class="['absolute top-2 z-10', editModeActive ? 'right-10' : 'right-2', previewModeActive && images.length === 1 ? 'bg-elevated/80 backdrop-blur-sm rounded-full' : '']" />
       <!-- Offline-write indicator (WI-11): lights up while this card has queued ops. -->
       <CheckListSyncIndicator :checkListId="checkListId" />
     </template>
@@ -58,6 +69,14 @@
          footer below stay pinned within the modal viewport. In preview/board
          mode it uses display:contents and behaves as if it weren't here. -->
     <div :class="editModeActive ? 'flex-1 min-h-0 overflow-y-auto overscroll-contain -mx-1 px-1' : 'contents'">
+      <CardPartsImageArea
+        v-if="editModeActive"
+        place="top"
+        :images="images"
+        :access="imageAccess"
+        class="mb-2 max-h-[calc(var(--vv-height,100dvh)*0.4)] rounded-lg"
+        @open="(id: string) => (openImageId = id)"
+      />
       <!-- Board preview: rendered Markdown, read-only, line-clamped. A note-only
            card has nothing else to show, so it gets the long clamp. -->
       <div
@@ -76,6 +95,13 @@
         :can-edit="canEdit"
         @focus="onFieldFocus('text')"
         @blur="onFieldBlur('text')"
+      />
+      <CardPartsImageArea
+        place="bottom"
+        :images="images"
+        :access="imageAccess"
+        class="mt-2"
+        @open="(id: string) => (openImageId = id)"
       />
       <!-- No empty item block on a card without items. The open card keeps it
            for an editor, whose "Add new item" row is how the first item gets in. -->
@@ -135,6 +161,15 @@
         <CheckListFooterToolbar :checkListId="checkListId" />
       </div>
     </div>
+
+    <CardPartsImageViewer
+      v-if="openImageId"
+      v-model:image-id="openImageId"
+      :images="images"
+      :access="imageAccess"
+      :can-edit="canEdit"
+      @delete="(id: string) => checkListsStore.removeImage(checkListId, id)"
+    />
   </div>
 </template>
 
@@ -213,6 +248,10 @@ const noteOnly = computed(() => isNoteOnlyCard(itemCount.value));
 // Editing the card name/notes requires edit access (P0.1 / usePermissions).
 const { can } = usePermissions();
 const canEdit = computed(() => can(checkList.value, "edit"));
+
+const images = computed(() => checkList.value?.images ?? []);
+const imageAccess = computed(() => ({ checklistId: props.checkListId }));
+const openImageId = ref<string | null>(null);
 
 // When a card has no color theme, we return undefined and let the default
 // theme classes (bg-elevated / border-default / inherited text) take over —

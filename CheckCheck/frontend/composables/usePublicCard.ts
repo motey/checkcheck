@@ -82,6 +82,9 @@ export function usePublicCard(token: string) {
   // The short-lived grant proving the passphrase, replayed on every call. Held in
   // memory + sessionStorage (survives a reload of the viewer tab, lost on close).
   let grant: string | null = null;
+  // An `<img>` cannot send the grant any other way than in its URL. The grant is known
+  // before the card is.
+  const imageAccess = computed(() => ({ token, grant: card.value ? grant : null }));
   if (import.meta.client) {
     try {
       grant = sessionStorage.getItem(grantStorageKey(token));
@@ -571,6 +574,7 @@ export function usePublicCard(token: string) {
     setSectionCollapsed,
     sectionAction,
     join,
+    imageAccess,
     disconnectSync,
   };
 }
