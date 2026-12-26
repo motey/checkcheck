@@ -8,18 +8,14 @@
 
 A collaborative, self-hostable, offline-capable checklist app, inspired by Google Keep.
 
-> Not affiliated with, endorsed by, or sponsored by Google. Google Keep is a trademark of Google LLC.
+Most Keep alternatives are note apps that can also do checklists. CheckCheck is a
+checklist app that can also do notes.
 
-Think of CheckCheck as a shared home for all your lists: the shopping list your
-family keeps updating together, the packing list you and your friends check
-off while planning a holiday, or the to-dos for a move that everyone chips
-in on. Everyone sees the same up-to-date list on their own device, online or
-offline.
+Use it for the family shopping list, the packing list for a trip with friends, or the
+to-dos for a move. Everyone sees the same list on their own device and can check things
+off, even offline.
 
-It ships as a single container: a web UI backed by a REST API. Make lists, check things off,
-organise with labels, and share single cards or whole labels with other people. Because it
-is local-first, the app keeps working while you are offline and syncs back up when the
-connection returns, and it installs as a PWA.
+Runs as a single Docker container and installs on your phone like an app (PWA).
 
 **Status: stable (1.x).** The feature set I set out to build is in place, and I run it
 for my own lists. From here on, breaking changes and database migrations are
@@ -221,3 +217,6 @@ MIT, see [LICENSE](LICENSE).
 The web app contains [heic-to](https://github.com/hoppergee/heic-to), which is based on
 libheif and licensed under the LGPL-3.0. It converts HEIC photos in browsers that cannot
 read them. It is a file of its own (`heic-converter.*.js`), loaded only when needed.
+
+CheckCheck is not affiliated with, endorsed by, or sponsored by Google. Google Keep is a
+trademark of Google LLC.

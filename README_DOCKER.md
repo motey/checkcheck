@@ -2,6 +2,9 @@
 
 A collaborative, self-hostable, offline-capable checklist application (web UI + REST API).
 
+Most Google Keep alternatives are note apps that can also do checklists. CheckCheck is a
+checklist app that can also do notes.
+
 **Status: 1.x.** Stable for personal use and small, trusted groups. It is a
 hobby project with a single maintainer; see the
 [limitations](https://github.com/motey/checkcheck#limitations) before you rely on it.
