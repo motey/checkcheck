@@ -1,8 +1,7 @@
 # Indent and outdent with the drag handle
 
-Status: chunks 1 to 5 are done on `feat/drag-to-indent`, the phone check by Tim is open.
-He tried the spike on his phone on 2026-12-26 ("works very well"), without the feedback
-from chunks 2 to 4. Builds on
+Status: done on `feat/drag-to-indent`. Tim approved it on his phone on 2026-12-26.
+Builds on
 [subitems](ISSUE_48_SUBITEMS.md) and [headings](ISSUE_45_HEADINGS.md).
 
 ## Starting point
@@ -126,7 +125,7 @@ event ended the drag, and `dragend` without `drop` or `pointercancel` changes no
 release beside the list still counts, one outside the browser window does not. The board has
 its own drag handling and is not changed.
 
-### 5. Finish (done, except the phone check)
+### 5. Finish (done)
 
 * Public link viewer: check that it has all of it, it shares `ItemList.vue`.
 * E2E for mouse and touch: highlight on the right item, lines there and gone after the
@@ -135,7 +134,7 @@ its own drag handling and is not changed.
 * Full E2E suite. Only the specs around items were run on the spike.
 * Changelog for end users, including the new rule that a single item dropped into a group
   joins it. Documentation of subitems, if it describes the menu as the only way.
-* Phone check by Tim. **Open.**
+* Phone check by Tim: passed on 2026-12-26.
 
 Found on the screenshots: on a phone the row under the finger sticks out on the right when
 it is dragged that way, and Chromium made the whole page up to 20 px wider, under the
