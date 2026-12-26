@@ -11,14 +11,9 @@
  *      250 ms threshold, while a quick tap does NOT — i.e. the longPress gate
  *      that lets a swipe scroll / a tap open, and only a hold pick up, works.
  *
- * What is deliberately NOT asserted here: the full drag-to-reorder-and-persist
- * on touch. @formkit/drag-and-drop's touch (synthetic) sort only advances for a
- * real device's pointer-before-touch event ordering, which neither hand-
- * dispatched PointerEvents nor CDP Input.dispatchTouchEvent reproduce faithfully
- * (the sort's remap/currentTargetValue state machine never lands). Desktop
- * reorder is covered by card-movement/item-movement; touch reorder is verified
- * manually on-device. If a future @formkit release makes synthetic touch-drag
- * automatable, restore a reorder assertion here.
+ * Reordering by touch works in automation only if the pointer events are sent to the
+ * element under the finger and leave the list time to render between two moves, see
+ * the last test. How it feels on a real device still has to be checked by hand.
  */
 import { test, expect, type Locator, type Page } from "@playwright/test";
 
@@ -91,6 +86,61 @@ async function touchHold(page: Page, loc: Locator, holdMs: number): Promise<bool
   return armed;
 }
 
+/** Record the calls of navigator.vibrate. Call it before the page loads; returns the calls since the last look. */
+async function recordBuzzes(page: Page) {
+  await page.addInitScript(() => {
+    (window as any).buzzes = [];
+    Object.defineProperty(navigator, "vibrate", { value: (pattern: unknown) => (window as any).buzzes.push(pattern) });
+  });
+  return () => page.evaluate(() => (window as any).buzzes.splice(0) as unknown[]);
+}
+
+/**
+ * Drag the row of a list by touch: `dx` sideways, and to `toY` if given. With `back` the
+ * finger returns to where it was sideways. `beforeDrop` can look at the list with the
+ * finger still down. `end` "pointercancel" is what the browser sends when it takes the
+ * touch away.
+ */
+async function touchDrag(
+  page: Page,
+  row: Locator,
+  { dx = 0, back = false, toY, beforeDrop, end = "pointerup" }: {
+    dx?: number;
+    back?: boolean;
+    toY?: number;
+    beforeDrop?: () => Promise<void>;
+    end?: "pointerup" | "pointercancel";
+  }
+) {
+  const at = await centre(row.locator(".list-item-drag-handle"));
+  const send = (type: string, x: number, y: number) =>
+    page.evaluate(
+      ({ type, x, y }) =>
+        document.elementFromPoint(x, y)!.dispatchEvent(
+          new PointerEvent(type, {
+            pointerType: "touch", pointerId: 1, isPrimary: true, button: 0,
+            clientX: x, clientY: y, bubbles: true, cancelable: true, composed: true,
+          })
+        ),
+      { type, x, y }
+    );
+  await send("pointerdown", at.x, at.y);
+  // The hold that arms the drag.
+  await page.waitForTimeout(350);
+  const endY = toY ?? at.y;
+  for (let i = 1; i <= 10; i++) {
+    await send("pointermove", at.x + (dx * i) / 10, at.y + ((endY - at.y) * i) / 10);
+    // The list is rendered anew between two moves, as with a real finger.
+    await page.waitForTimeout(30);
+  }
+  for (let i = 9; back && i >= 0; i--) {
+    await send("pointermove", at.x + (dx * i) / 10, endY);
+    await page.waitForTimeout(30);
+  }
+  await beforeDrop?.();
+  await send(end, back ? at.x : at.x + dx, endY);
+}
+
 // ── tests ─────────────────────────────────────────────────────────────────────
 
 test.describe("touch movement", () => {
@@ -149,6 +199,7 @@ test.describe("touch movement", () => {
     for (const [kind, text] of [["heading", "Bath"], ["item", "Soap"], ["heading", "Food"], ["item", "Bread"]]) {
       await apiPost(page, `/api/checklist/${cl.id}/item`, { kind, text });
     }
+    const buzzes = await recordBuzzes(page);
 
     await page.goto("/");
     const card = page.locator("[data-testid=checklist-board] .checklist-preview").filter({ hasText: name });
@@ -175,7 +226,184 @@ test.describe("touch movement", () => {
     await page.waitForTimeout(350);
     await send("pointermove", 1);
     await expect(items).toHaveCount(0);
-    await send("pointerup", 1);
+    // A heading has no level that could change.
+    await send("pointermove", 40);
+    await send("pointerup", 40);
     await expect(items).toHaveCount(2);
+    expect(await buzzes()).toEqual([]);
+  });
+
+  test("dragging an item sideways by touch indents it, also while moving it", async ({ page }) => {
+    const name = `Touch-Indent-${Date.now()}`;
+    const cl = await apiPost(page, "/api/checklist", { name });
+    cleanup.push(cl.id);
+    for (const text of ["Bag", "Soap", "Map"]) await apiPost(page, `/api/checklist/${cl.id}/item`, { text });
+    const outline = async () =>
+      (await (await page.request.get(`/api/checklist/${cl.id}/item?limit=999`)).json()).items
+        .map((i: any) => `${"-".repeat(i.position.indentation)}${i.text}`)
+        .join(" ");
+    const buzzes = await recordBuzzes(page);
+
+    await page.goto("/");
+    const card = page.locator("[data-testid=checklist-board] .checklist-preview").filter({ hasText: name });
+    await card.locator("[data-testid=card-title]").tap();
+    const rows = page.locator('[role="dialog"]:has(.checklist) ul > li:not(#dnd-dragged-node-clone) [data-testid=item-row]');
+    await expect(rows).toHaveCount(3);
+
+    const highlighted = page.locator("[data-drop-parent]");
+    const showsParent = async (text: string) => {
+      await expect(highlighted).toHaveCount(1);
+      await expect(highlighted.locator("[data-testid=item-text-rendered]")).toHaveText(text);
+    };
+
+    // The lines for the two levels: how strong each one is, in percent.
+    const list = page.locator('[role="dialog"] ul.item-list').first();
+    const lines = () =>
+      list.evaluate((el) =>
+        ["--guide-0", "--guide-1"].map((name) => parseFloat(getComputedStyle(el).getPropertyValue(name)))
+      );
+    const noLines = () => expect.poll(lines).toEqual([0, 0]);
+
+    await touchDrag(page, rows.nth(1), {
+      dx: 40,
+      beforeDrop: async () => {
+        await showsParent("Bag");
+        const [normal, sub] = await lines();
+        expect(normal).toBeGreaterThan(0);
+        expect(sub).toBeGreaterThan(normal!);
+        // The row under the finger is a copy, the lines stay in the list.
+        const copy = page.locator("#dnd-dragged-node-clone");
+        await expect(copy).toHaveCount(1);
+        expect(
+          await copy.evaluate((el) =>
+            [el, ...el.querySelectorAll("*")].filter((e) => getComputedStyle(e).backgroundImage.includes("gradient")).length
+          )
+        ).toBe(0);
+      },
+    });
+    await expect(highlighted).toHaveCount(0);
+    await noLines();
+    await expect.poll(outline).toBe("Bag -Soap Map");
+    // One buzz when it snaps, none for the start and the drop.
+    expect(await buzzes()).toEqual([10]);
+    // A subitem that is only picked up, and a drag that the browser cancels.
+    await touchDrag(page, rows.nth(1), { beforeDrop: () => showsParent("Bag"), end: "pointercancel" });
+    await expect(highlighted).toHaveCount(0);
+    await noLines();
+    expect(await buzzes()).toEqual([]);
+    // First in the list there is only one level.
+    await touchDrag(page, rows.nth(0), {
+      dx: 40,
+      beforeDrop: async () => {
+        const [normal, sub] = await lines();
+        expect(normal).toBeGreaterThan(0);
+        expect(sub).toBe(0);
+      },
+    });
+    await noLines();
+    // The finger asks for another level, but the item does not get it.
+    expect(await buzzes()).toEqual([]);
+    await touchDrag(page, rows.nth(1), { dx: -40, beforeDrop: () => expect(highlighted).toHaveCount(0) });
+    await expect.poll(outline).toBe("Bag Soap Map");
+    expect(await buzzes()).toEqual([10]);
+    await touchDrag(page, rows.nth(1), { dx: 40, back: true });
+    await noLines();
+    expect(await buzzes()).toEqual([10, 10]);
+
+    const last = (await rows.nth(2).boundingBox())!;
+    await touchDrag(page, rows.nth(0), {
+      dx: 40,
+      toY: last.y + last.height * 0.8,
+      beforeDrop: async () => {
+        await showsParent("Map");
+        // The row under the finger sticks out on the right, the page must not grow.
+        expect(await page.evaluate(() => innerWidth)).toBe(page.viewportSize()!.width);
+      },
+    });
+    await expect(highlighted).toHaveCount(0);
+    await expect.poll(outline).toBe("Soap Map -Bag");
+    expect(await buzzes()).toEqual([10]);
+
+    // Straight down into a group: the place changes the level, not the finger.
+    const middle = (await rows.nth(1).boundingBox())!;
+    await touchDrag(page, rows.nth(0), { toY: middle.y + middle.height * 0.8, beforeDrop: () => showsParent("Map") });
+    await expect.poll(outline).toBe("Map -Soap -Bag");
+    expect(await buzzes()).toEqual([10]);
+    await touchDrag(page, rows.nth(2), { dx: -40 });
+    await expect.poll(outline).toBe("Map -Soap Bag");
+    await touchDrag(page, rows.nth(1), { dx: -40 });
+    await expect.poll(outline).toBe("Map Soap Bag");
+    await buzzes();
+    // Cancelled while it is moved and indented: nothing changes, also not later.
+    const under = (await rows.nth(1).boundingBox())!;
+    const shown = rows.locator("[data-testid=item-text-rendered]");
+    await touchDrag(page, rows.nth(0), {
+      dx: 40,
+      toY: under.y + under.height * 0.8,
+      beforeDrop: () => expect(shown).toHaveText(["Soap", "Map", "Bag"]),
+      end: "pointercancel",
+    });
+    await expect(shown).toHaveText(["Map", "Soap", "Bag"]);
+    await buzzes();
+    // Straight down over normal items.
+    const bottom = (await rows.nth(2).boundingBox())!;
+    await touchDrag(page, rows.nth(0), { toY: bottom.y + bottom.height * 0.8 });
+    await expect.poll(outline).toBe("Soap Bag Map");
+    expect(await buzzes()).toEqual([]);
+  });
+
+  test("the public link viewer indents by touch, only with edit rights", async ({ page, browser }) => {
+    const cl = await apiPost(page, "/api/checklist", { name: `Touch-Public-${Date.now()}` });
+    cleanup.push(cl.id);
+    for (const text of ["Bag", "Soap", "Map"]) await apiPost(page, `/api/checklist/${cl.id}/item`, { text });
+    const outline = async () =>
+      (await (await page.request.get(`/api/checklist/${cl.id}/item?limit=999`)).json()).items
+        .map((i: any) => `${"-".repeat(i.position.indentation)}${i.text}`)
+        .join(" ");
+    const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+    const anon = await context.newPage();
+    try {
+      const buzzes = await recordBuzzes(anon);
+      const writes: string[] = [];
+      anon.on("request", (r) => {
+        if (r.method() !== "GET" && r.url().includes("/item")) writes.push(r.url());
+      });
+      const list = anon.locator("[data-testid=public-unchecked-items]");
+      const rows = list.locator("li:not(#dnd-dragged-node-clone) [data-testid=item-row]");
+      const texts = rows.locator("[data-testid=item-text-rendered]");
+      const highlighted = anon.locator("[data-drop-parent]");
+      const open = async (permission: string) => {
+        const { token } = await apiPost(page, `/api/checklist/${cl.id}/public-links`, { permission });
+        await anon.goto(`/p/${token}`);
+        await expect(rows).toHaveCount(3);
+      };
+
+      await open("check");
+      await expect(list.locator(".list-item-drag-handle")).toHaveCount(0);
+
+      await open("edit");
+      const below = (await rows.nth(2).boundingBox())!;
+      const shown = async () => {
+        await expect(highlighted.locator("[data-testid=item-text-rendered]")).toHaveText("Map");
+        await expect(list).toHaveAttribute("data-guide-0", "possible");
+        await expect(list).toHaveAttribute("data-guide-1", "active");
+      };
+      const move = { dx: 40, toY: below.y + below.height * 0.8, beforeDrop: shown };
+      await touchDrag(anon, rows.nth(0), { ...move, end: "pointercancel" });
+      await expect(texts).toHaveText(["Bag", "Soap", "Map"]);
+      await expect(highlighted).toHaveCount(0);
+      expect(await buzzes()).toEqual([10]);
+
+      await touchDrag(anon, rows.nth(0), move);
+      await expect.poll(outline).toBe("Soap Map -Bag");
+      await expect(highlighted).toHaveCount(0);
+      await expect(list).not.toHaveAttribute("data-guide-1");
+      expect(await buzzes()).toEqual([10]);
+      // Only the second drag.
+      expect(writes).toHaveLength(1);
+    } finally {
+      await anon.goto("about:blank").catch(() => {});
+      await context.close();
+    }
   });
 });

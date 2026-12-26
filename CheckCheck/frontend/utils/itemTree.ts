@@ -47,6 +47,7 @@ export interface ItemNode<T> {
   parent: T | null;
   /** The heading of its section; null in the unnamed one. A heading has itself. */
   heading: T | null;
+  hasSubitems: boolean;
 }
 
 /** One position write; omitted fields stay as they are. */
@@ -60,19 +61,21 @@ export function buildItemTree<T extends TreeItem>(items: readonly T[]): ItemNode
   const sorted = items
     .slice()
     .sort((a, b) => a.position.index - b.position.index || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  let current: T | null = null;
+  let current: ItemNode<T> | null = null;
   let heading: T | null = null;
   return sorted.map((item) => {
+    const node: ItemNode<T> = { item, level: 0, parent: null, heading, hasSubitems: false };
     if (isHeading(item)) {
-      heading = item;
+      node.heading = heading = item;
       current = null;
-      return { item, level: 0, parent: null, heading };
+    } else if (!current || !item.position.indentation) {
+      current = node;
+    } else {
+      node.level = 1;
+      node.parent = current.item;
+      current.hasSubitems = true;
     }
-    if (!current || !item.position.indentation) {
-      current = item;
-      return { item, level: 0, parent: null, heading };
-    }
-    return { item, level: 1, parent: current, heading };
+    return node;
   });
 }
 
@@ -126,9 +129,7 @@ export function sectionCounts<T extends TreeItem>(items: readonly T[]): Record<s
 
 // ── What a list shows ────────────────────────────────────────────────────────
 
-export interface ItemRow<T> {
-  item: T;
-  level: ItemLevel;
+export interface ItemRow<T> extends ItemNode<T> {
   /** Set on the first shown subitem of an item that is NOT in this list: its text
    *  is shown as a dimmed line above, so the subitem keeps its context. */
   contextParent: T | null;
@@ -161,8 +162,7 @@ export function itemRows<T extends TreeItem>(
   }
   const shownIds = new Set(shown.map((n) => n.item.id));
   return shown.map((n, i) => ({
-    item: n.item,
-    level: n.level,
+    ...n,
     contextParent:
       n.parent && !shownIds.has(n.parent.id) && shown[i - 1]?.parent?.id !== n.parent.id ? n.parent : null,
     sectionTitle: checked === true && n.heading !== (shown[i - 1]?.heading ?? null) ? n.heading : null,
@@ -252,14 +252,98 @@ function withBlockAt<T extends TreeItem>(
   return [...rest.slice(0, at), ...block, ...rest.slice(at)];
 }
 
+/** How far right or left the pointer must go to change the level: one indentation step. */
+const INDENT_STEP_PX = 24;
+
+/**
+ * The level a dragged item asks for: `base` is the one it had, `current` the one it
+ * asked for until now, `dx` how far the pointer is from where it was pressed. Falls
+ * back only at half the way, so that it does not flicker.
+ */
+export function gestureLevel(base: ItemLevel, current: ItemLevel, dx: number): ItemLevel {
+  const towards = base === 0 ? dx : -dx;
+  const changed = towards >= (current === base ? INDENT_STEP_PX : INDENT_STEP_PX / 2);
+  return changed ? (base === 0 ? 1 : 0) : base;
+}
+
+/** The ids in `shownOrder` without the subitems of `movedId`, now and before the drag. */
+function dragOrders<T extends TreeItem>(nodes: readonly ItemNode<T>[], shownOrder: readonly string[], movedId: string) {
+  const own = new Set(nodes.filter((n) => n.parent?.id === movedId).map((n) => n.item.id));
+  const order = shownOrder.filter((id) => !own.has(id));
+  const shown = new Set(order);
+  const before = nodes.map((n) => n.item.id).filter((id) => shown.has(id));
+  return { order, inPlace: before.every((id, i) => id === order[i]) };
+}
+
+/**
+ * The level an item gets when it is dropped where it is in `shownOrder` and asks for
+ * `wanted`. `nodes` are the rows of the list (for the preview while dragging) or all
+ * items (for the drop itself, see planDrop).
+ *
+ * In the middle of a group there are only subitems, with two exceptions: an item that has
+ * subitems and does not ask to become one lands behind that group, and a subitem that is
+ * outdented without being moved splits its own (see planOutdent).
+ */
+export function dropLevel<T extends TreeItem>(
+  nodes: readonly ItemNode<T>[],
+  shownOrder: readonly string[],
+  movedId: string,
+  wanted: ItemLevel
+): ItemLevel {
+  const byId = new Map(nodes.map((n) => [n.item.id, n]));
+  const moved = byId.get(movedId);
+  if (!moved || isHeading(moved.item)) return 0;
+  const { order, inPlace } = dragOrders(nodes, shownOrder, movedId);
+  const slot = order.indexOf(movedId);
+  const above = byId.get(order[slot - 1] ?? "");
+  const below = byId.get(order[slot + 1] ?? "");
+  if (inPlace) {
+    // Judged by its own group and section: with separated checked items the row above
+    // can belong to others.
+    if (wanted === 0 || wanted === moved.level) return wanted;
+    return above && !isHeading(above.item) && above.heading?.id === moved.heading?.id ? 1 : 0;
+  }
+  if (!above || isHeading(above.item)) return 0;
+  const insideGroup = !!below?.parent && below.parent.id === (above.parent ?? above.item).id;
+  return insideGroup && !moved.hasSubitems ? 1 : wanted;
+}
+
+/** The levels an item can get where it is in `shownOrder`. None for a heading, it has no level. */
+export function dropLevels<T extends TreeItem>(
+  nodes: readonly ItemNode<T>[],
+  shownOrder: readonly string[],
+  movedId: string
+): ItemLevel[] {
+  const moved = nodes.find((n) => n.item.id === movedId);
+  if (!moved || isHeading(moved.item)) return [];
+  return ([0, 1] as const).filter((level) => dropLevel(nodes, shownOrder, movedId, level) === level);
+}
+
+/** The item that an item dropped like that belongs to; null if it is a normal item then. */
+export function dropParent<T extends TreeItem>(
+  nodes: readonly ItemNode<T>[],
+  shownOrder: readonly string[],
+  movedId: string,
+  wanted: ItemLevel
+): T | null {
+  if (dropLevel(nodes, shownOrder, movedId, wanted) === 0) return null;
+  const { order, inPlace } = dragOrders(nodes, shownOrder, movedId);
+  const find = (id: string | undefined) => nodes.find((n) => n.item.id === id);
+  const moved = find(movedId)!;
+  // The row above can belong to others when its own item is in the other list.
+  if (inPlace && moved.parent) return moved.parent;
+  const above = find(order[order.indexOf(movedId) - 1]);
+  return above ? above.parent ?? above.item : null;
+}
+
 /**
  * Drop: `shownOrder` is what the list shows after `movedId` was dragged to its new
  * place (its subitems, hidden while dragging, may be anywhere in it).
  *
- * A subitem moves alone and belongs to whatever is above its new place; at the very
- * top it becomes a normal item. An item takes its subitems along, and never splits
- * another group: dropped inside one, it lands after it. Dropped right below a heading,
- * collapsed or not, it becomes the first item of that section.
+ * `wanted` is the level the item asks for, dropLevel() decides whether it gets it. A
+ * subitem belongs to whatever is above its new place. An item takes its subitems along
+ * and never splits another group: it becomes part of it or lands after it. Dropped right
+ * below a heading, collapsed or not, it becomes the first item of that section.
  *
  * A heading takes its whole section along and only lands between two sections: after
  * the one it was dropped into, and never above the unnamed one. The only heading of a
@@ -268,7 +352,8 @@ function withBlockAt<T extends TreeItem>(
 export function planDrop<T extends TreeItem>(
   items: readonly T[],
   shownOrder: readonly string[],
-  movedId: string
+  movedId: string,
+  wanted?: ItemLevel
 ): PositionWrite[] {
   const nodes = buildItemTree(items);
   const moved = nodes.find((n) => n.item.id === movedId);
@@ -294,15 +379,24 @@ export function planDrop<T extends TreeItem>(
     // From -1 (dropped at the top) this ends behind the unnamed section.
     return writesFor(nodes, withBlockAt(rest, block, sectionEnd(rest, above)), blockIds);
   }
-  const asItem = block.map((n) => (n === moved ? { ...n, level: 0 as const } : n));
+  const level = dropLevel(nodes, shownOrder, movedId, wanted ?? moved.level);
+  const atLevel = block.map((n) => (n === moved ? { ...n, level } : n));
+  if (dragOrders(nodes, shownOrder, movedId).inPlace) {
+    if (level === moved.level) return [];
+    if (level === 1) return planIndent(items, shown, movedId);
+    const next = nodes.find((n) => n.item.id === shown[slot + 1]);
+    if (next?.parent && next.parent.id === moved.parent!.id) return planOutdent(items, movedId);
+    // The last one shown of its group: behind the hidden ones, it must not adopt them.
+    const end = groupEnd(rest, positionOf(moved.parent!.id));
+    return writesFor(nodes, withBlockAt(rest, atLevel, end), blockIds);
+  }
   if (above !== -1) {
-    const at = moved.level === 1 ? above + 1 : groupEnd(rest, above);
-    const first = isHeading(rest[above]!.item);
-    return writesFor(nodes, withBlockAt(rest, first ? asItem : block, at), blockIds);
+    const at = level === 1 ? above + 1 : groupEnd(rest, above);
+    return writesFor(nodes, withBlockAt(rest, atLevel, at), blockIds);
   }
   const below = positionOf(shown[slot + 1]);
   if (below === -1) return [];
-  return writesFor(nodes, withBlockAt(rest, asItem, groupStart(rest, below)), blockIds);
+  return writesFor(nodes, withBlockAt(rest, atLevel, groupStart(rest, below)), blockIds);
 }
 
 /**

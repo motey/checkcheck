@@ -36,8 +36,8 @@ See more in the [screenshot gallery](docs/screenshots.md).
 - **Checklists.** Make lists and check things off.
 - **Headings**. Divide a list into sections that can be collapsed, moved and checked
   off as a whole.
-- **Subitems**. Indent items below another one. Ticking or moving an item takes its
-  subitems along.
+- **Subitems**. Indent items below another one, by dragging the handle to the right or
+  in the item's menu. Ticking or moving an item takes its subitems along.
 - **Drag and Drop**. Sort your cards and the items by drag and drop.
 - **Card actions.** Duplicate a card for a recurring list, move the checked
   items to a new card, check or uncheck all items, sort items by name, remove

@@ -26,8 +26,8 @@ bar finds any card fast.
 ## Opening a card
 
 Click a card to open its editor. Add or remove items, drag the handles to
-reorder them, and write a note at the top. Notes support Markdown, with a
-formatting help link right there when you need it.
+reorder them (or sideways to indent them), and write a note at the top. Notes
+support Markdown, with a formatting help link right there when you need it.
 
 <table>
 <tr>

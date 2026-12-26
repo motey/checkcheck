@@ -116,8 +116,9 @@ test.describe("headings", () => {
       const list = source.locator("xpath=ancestor::ul[1]");
       await expect(list.locator("[data-testid=item-row]:visible")).toHaveCount(0);
     }
+    // Straight down or up: moving sideways would indent.
     const tgt = (await target.boundingBox())!;
-    await page.mouse.move(tgt.x + tgt.width / 2, tgt.y + tgt.height * targetYFraction, { steps: 30 });
+    await page.mouse.move(x, tgt.y + tgt.height * targetYFraction, { steps: 30 });
     await page.mouse.up();
   }
 

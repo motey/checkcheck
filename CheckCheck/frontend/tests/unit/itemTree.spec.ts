@@ -3,7 +3,12 @@
 import { describe, expect, it } from "vitest";
 import {
   buildItemTree,
+  dropLevel,
+  dropLevels,
+  dropParent,
+  gestureLevel,
   itemGroup,
+  isHeading,
   itemRows,
   planAddAfter,
   planDrop,
@@ -11,6 +16,7 @@ import {
   planOrphans,
   planOutdent,
   planTakeSlot,
+  type ItemLevel,
   type PositionWrite,
 } from "@/utils/itemTree";
 
@@ -94,8 +100,9 @@ describe("planDrop", () => {
   });
 
   it("never splits another group", () => {
-    expect(drop(card("A -a -b B"), "B", "a")).toBe("A -a -b B");
-    expect(planDrop(card("A -a -b B"), ["A", "a", "B", "b"], "B")).toEqual([]);
+    // A single item joins the group, one with subitems lands behind it.
+    expect(drop(card("A -a -b B"), "B", "a")).toBe("A -a -B -b");
+    expect(planDrop(card("A -a -b B -c"), ["A", "a", "B", "b"], "B")).toEqual([]);
     expect(drop(card("B -c A -a -b"), "B", "A")).toBe("A -a -b B -c");
   });
 
@@ -154,6 +161,167 @@ describe("indent and outdent", () => {
     const items = card("A -a -b -c");
     expect(after(items, planOutdent(items, "b"))).toBe("A -a b -c");
     expect(planOutdent(items, "A")).toEqual([]);
+  });
+});
+
+describe("dragging sideways", () => {
+  /** Drops like `drop`, asking for `level`, and checks that the preview showed the same. */
+  function dropAt(text: string, moved: string, above: string | null, level: ItemLevel, checked: boolean | null = null) {
+    const items = card(text);
+    const shown = ids(items, checked).filter((id) => id !== moved);
+    shown.splice(above === null ? 0 : shown.indexOf(above) + 1, 0, moved);
+    const result = after(items, planDrop(items, shown, moved, level));
+    const preview = dropLevel(itemRows(items, checked), shown, moved, level);
+    expect(result.split(" ").find((entry) => entry.replace(/[-*]/g, "") === moved)!.startsWith("-")).toBe(preview === 1);
+    return result;
+  }
+
+  it("follows the pointer in one step, and falls back at half the way", () => {
+    expect([10, 23, 24].map((dx) => gestureLevel(0, 0, dx))).toEqual([0, 0, 1]);
+    expect([13, 11].map((dx) => gestureLevel(0, 1, dx))).toEqual([1, 0]);
+    expect([200, -23, -24].map((dx) => gestureLevel(1, 1, dx))).toEqual([1, 1, 0]);
+    expect([-13, -11].map((dx) => gestureLevel(1, 0, dx))).toEqual([0, 1]);
+  });
+
+  it("indents and outdents in place, writing nothing but the level", () => {
+    const items = card("A -a B");
+    expect(planDrop(items, ["A", "a", "B"], "B", 1)).toEqual([{ id: "B", indentation: 1 }]);
+    expect(planDrop(items, ["A", "a", "B"], "a", 0)).toEqual([{ id: "a", indentation: 0 }]);
+    expect(planDrop(items, ["A", "a", "B"], "B", 0)).toEqual([]);
+    expect(planDrop(items, ["A", "a", "B"], "A", 1)).toEqual([]);
+    // Moved away and back: its own subitem, folded away, is above it in the list now.
+    expect(after(card("A B -b C"), planDrop(card("A B -b C"), ["A", "b", "B", "C"], "B", 1))).toBe("A -B -b C");
+  });
+
+  it("lets the pointer decide at the end of a group and below a normal item", () => {
+    expect(dropAt("A -a B C", "C", "a", 1)).toBe("A -a -C B");
+    expect(dropAt("A -a B C", "C", "a", 0)).toBe("A -a C B");
+    expect(dropAt("A B C", "C", "A", 1)).toBe("A -C B");
+    expect(dropAt("A -a B", "a", "B", 0)).toBe("A B a");
+    expect(dropAt("A B", "B", null, 1)).toBe("B A");
+  });
+
+  it("keeps a group together", () => {
+    expect(dropAt("A -a -b B", "B", "a", 0)).toBe("A -a -B -b");
+    // Its own group as well, unless the subitem stays in its place.
+    expect(dropAt("A -a -b -c", "c", "a", 0)).toBe("A -a -c -b");
+    // With subitems: behind the group, or into it on demand.
+    expect(dropAt("A -a -b B -c", "B", "a", 0)).toBe("A -a -b B -c");
+    expect(dropAt("A -a -b B -c", "B", "a", 1)).toBe("A -a -B -c -b");
+    expect(dropAt("A B -b C", "B", "A", 1)).toBe("A -B -b C");
+  });
+
+  it("splits the group when a subitem in its middle is outdented in place, like the menu", () => {
+    const like = (text: string, moved: string, above: string, checked: boolean | null = null) => {
+      const items = card(text);
+      const result = dropAt(text, moved, above, 0, checked);
+      expect(result).toBe(after(items, planOutdent(items, moved)));
+      expect(planDrop(items, ids(items, checked), moved, 0)).toEqual([{ id: moved, indentation: 0 }]);
+      return result;
+    };
+    expect(like("A -a -b -c B", "a", "A")).toBe("A a -b -c B");
+    expect(like("A -a -b -c B", "b", "a")).toBe("A -a b -c B");
+    // Hidden ones between it and the next shown one, or behind that, go along.
+    expect(like("A -a -x* -b -y* B", "a", "A", false)).toBe("A a -x* -b -y* B");
+    expect(like("A* -a -b B", "a", "A", false)).toBe("A* a -b B");
+    expect(like("A -a* -x -b* -c* B", "b", "a", true)).toBe("A -a* -x b* -c* B");
+  });
+
+  it("copes with items that are in the other list", () => {
+    // Open list A B: B is indented past the hidden ones.
+    expect(dropAt("A X* B", "B", "A", 1, false)).toBe("A -B X*");
+    // The outdented one does not adopt the hidden subitem below it.
+    expect(dropAt("A -a -b* B", "a", "A", 0, false)).toBe("A -b* a B");
+    // Nor when the next shown row is a subitem of another item.
+    expect(dropAt("A -a -b* B* -c", "a", "A", 0, false)).toBe("A -b* a B* -c");
+    expect(dropAt("A -a* B C", "C", "A", 0, false)).toBe("A -a* C B");
+    // The item of a is hidden: a keeps its level unless it is dragged out.
+    expect(dropAt("X A* -a B", "a", "X", 1, false)).toBe("X A* -a B");
+    expect(dropAt("X A* -a B", "a", "X", 0, false)).toBe("X A* a B");
+  });
+});
+
+describe("dropLevels", () => {
+  const levels = (text: string, moved: string, shown: string, checked: boolean | null = null) =>
+    dropLevels(itemRows(card(text), checked), shown.split(" "), moved);
+
+  it("offers only what is possible at the place", () => {
+    expect(levels("A B C", "B", "A B C")).toEqual([0, 1]);
+    expect(levels("A B C", "A", "A B C")).toEqual([0]);
+    expect(levels("A B C", "B", "B A C")).toEqual([0]);
+    expect(levels("A #H B", "B", "A H B")).toEqual([0]);
+    // In the middle of a group, unless it is its own place or the item has subitems.
+    expect(levels("A -a -b B", "B", "A a B b")).toEqual([1]);
+    expect(levels("A -a -b B", "a", "A a b B")).toEqual([0, 1]);
+    expect(levels("A -a -b B -c", "B", "A a B c b")).toEqual([0, 1]);
+  });
+
+  it("offers none for a heading or an unknown item", () => {
+    expect(levels("A #H B", "H", "A H B")).toEqual([]);
+    expect(levels("A B", "X", "A B")).toEqual([]);
+  });
+});
+
+describe("dropParent", () => {
+  const parentOf = (text: string, moved: string, shown: string, wanted: ItemLevel, checked: boolean | null = null) =>
+    dropParent(itemRows(card(text), checked), shown.split(" "), moved, wanted)?.id ?? null;
+
+  it("names the item above, also one that is in the other list", () => {
+    expect(parentOf("A -a B", "a", "A a B", 1)).toBe("A");
+    expect(parentOf("A -a B", "a", "A a B", 0)).toBeNull();
+    expect(parentOf("A -a B", "B", "A a B", 1)).toBe("A");
+    expect(parentOf("A* -a -b B", "b", "a b B", 1, false)).toBe("A");
+    expect(parentOf("X A* -a B", "a", "X a B", 1, false)).toBe("A");
+    expect(parentOf("X A* -a B", "a", "X B a", 1, false)).toBe("B");
+    // Its own subitem, folded away, is still in the list above it.
+    expect(parentOf("A B -b C", "B", "A b B C", 1)).toBe("A");
+  });
+
+  it("is always the item it belongs to after the drop", () => {
+    // Every card of up to four rows of these kinds, every list, every place.
+    const kinds = ["item", "item*", "sub", "sub*", "heading", "collapsed"];
+    const wrong: string[] = [];
+    let highlighted = 0;
+    const check = (cardKinds: string[]) => {
+      const items = cardKinds.map((kind, i) => ({
+        id: `${i}`,
+        kind: kind === "heading" || kind === "collapsed" ? "heading" : "item",
+        collapsed: kind === "collapsed",
+        position: { index: i + 1, indentation: kind.startsWith("sub") ? 1 : 0 },
+        state: { checked: kind.endsWith("*") },
+      }));
+      for (const checked of [null, false, true]) {
+        const rows = itemRows(items, checked);
+        for (const { item: moved } of rows) {
+          const others = rows.map((r) => r.item.id).filter((id) => id !== moved.id);
+          for (let slot = 0; slot <= others.length; slot++) {
+            const shown = [...others.slice(0, slot), moved.id, ...others.slice(slot)];
+            for (const wanted of [0, 1] as const) {
+              const parent = dropParent(rows, shown, moved.id, wanted)?.id ?? null;
+              const writes = planDrop(items, shown, moved.id, wanted);
+              const dropped = items.map((it) => {
+                const { id: _id, ...pos } = writes.find((w) => w.id === it.id) ?? { id: it.id };
+                return { ...it, position: { ...it.position, ...pos } };
+              });
+              const real = buildItemTree(dropped).find((n) => n.item.id === moved.id)!.parent?.id ?? null;
+              const level = dropLevel(rows, shown, moved.id, wanted);
+              if (parent !== real || (parent !== null) !== (level === 1) || (parent && isHeading(moved))) {
+                wrong.push(`${cardKinds} (${checked}): ${moved.id} in ${shown}, ${wanted}: ${parent}, not ${real}`);
+              }
+              if (!parent) continue;
+              highlighted++;
+              // The list shows it, as a row or as the context line of one.
+              const places = rows.filter((r) => r.item.id === parent || r.contextParent?.id === parent);
+              if (places.length !== 1) wrong.push(`${cardKinds} (${checked}): ${parent} shown ${places.length} times`);
+            }
+          }
+        }
+      }
+      if (cardKinds.length < 4) for (const kind of kinds) check([...cardKinds, kind]);
+    };
+    check([]);
+    expect(wrong).toEqual([]);
+    expect(highlighted).toBeGreaterThan(1000);
   });
 });
 

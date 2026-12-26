@@ -1,16 +1,18 @@
 <template>
-  <ul ref="ItemsView" class="px-0 py-0 sm:px-0 sm:py-0 md:px-0 md:py-0 lg:px-0 lg:py-0">
+  <ul ref="ItemsView" @pointerdown.capture="onPress" :style="{ '--guide-x': `${guide.x}px`, '--guide-end': `${guide.end}px` }"
+    :data-guide-0="guides[0]" :data-guide-1="guides[1]" class="item-list px-0 py-0 sm:px-0 sm:py-0 md:px-0 md:py-0 lg:px-0 lg:py-0">
     <!-- v-show, not a class: FormKit puts its own classes on the <li>, and a class
          binding would wipe them. -->
     <li v-for="item in draggableItems" :key="item.id" v-show="!foldedRows.has(item.id)" :data-row-id="item.id"
-      :aria-level="levelOf(item.id) + 1"
+      :aria-level="levelOf(item.id) + 1" :data-drop-parent="item.id === dropParentId || undefined"
       class="px-0 py-0 sm:px-0 sm:py-0 md:px-0 md:py-0 lg:px-0 lg:py-0">
       <!-- The row itself is the surface's business: the authed card wraps
            CardPartsItemRow in its store-coupled CheckListItem, the public viewer
            in its own anonymous adapter. Both get the same <li>, the same drag
            wiring and the same ref registration. -->
       <CardPartsSectionTitle v-if="rowsById.get(item.id)?.sectionTitle" :heading="rowsById.get(item.id)!.sectionTitle!" />
-      <CardPartsSubitemContext v-if="rowsById.get(item.id)?.contextParent" class="pl-7" :parent="rowsById.get(item.id)!.contextParent!" />
+      <CardPartsSubitemContext v-if="rowsById.get(item.id)?.contextParent" class="subitem-context pl-7" :parent="rowsById.get(item.id)!.contextParent!"
+        :data-drop-parent="rowsById.get(item.id)!.contextParent!.id === dropParentId || undefined" />
       <slot name="item" :item="item" :level="levelOf(item.id)" :can-indent="rowsById.get(item.id)?.canIndent ?? false"
         :register-ref="(el: any) => registerItemRef(item.id, el)" />
     </li>
@@ -28,9 +30,9 @@
 // with the dropped order for the surface to persist however it persists things.
 import { useDragAndDrop } from "@formkit/drag-and-drop/vue";
 import { animations, parents, type DragState } from "@formkit/drag-and-drop";
-import { computed, provide, ref } from "vue";
+import { computed, onBeforeUnmount, provide, ref, watch } from "vue";
 import type { PropType } from "vue";
-import { isHeading, type ItemRow } from "@/utils/itemTree";
+import { dropLevel, dropLevels, dropParent, gestureLevel, isHeading, type ItemLevel, type ItemRow } from "@/utils/itemTree";
 
 const props = defineProps({
   // What to show, from itemRows() in utils/itemTree.ts.
@@ -44,7 +46,8 @@ const props = defineProps({
 });
 
 const emit = defineEmits<{
-  reorder: [newOrder: CheckListItemType[], movedItem: CheckListItemType];
+  /** `level` is the one the user asks for by dragging sideways, see dropLevel(). */
+  reorder: [newOrder: CheckListItemType[], movedItem: CheckListItemType, level: ItemLevel];
 }>();
 
 // The list handed to FormKit. Kept as its own array (not the prop) because
@@ -54,11 +57,100 @@ const checklistItems = ref<CheckListItemType[]>([]);
 let dragInProgress = false;
 
 // Bumped after every drop, so the list falls back to its source even when the drop
-// changed nothing there (an item dropped inside a group it then lands behind).
+// changed nothing there (an item dropped inside a group it then lands behind, or a
+// cancelled drag).
 const dropCount = ref(0);
 
 const rowsById = computed(() => new Map(props.rows.map((row) => [row.item.id, row])));
-const levelOf = (id: string) => rowsById.value.get(id)?.level ?? 0;
+const shownOrder = () => draggableItems.value.map((item) => item.id);
+const levelOf = (id: string) =>
+  id === draggedId.value
+    ? dropLevel(props.rows, shownOrder(), id, wantedLevel.value)
+    : rowsById.value.get(id)?.level ?? 0;
+// The item the dragged one will belong to. Its row is highlighted, or the context line
+// that stands for it when it is in the other list.
+const dropParentId = computed(() =>
+  draggedId.value === null
+    ? null
+    : dropParent(props.rows, shownOrder(), draggedId.value, wantedLevel.value)?.id ?? null
+);
+// One line for each level that is possible where the dragged item is now, the resulting
+// one is active.
+const guides = computed<Partial<Record<ItemLevel, "active" | "possible">>>(() => {
+  const id = draggedId.value;
+  if (id === null) return {};
+  const active = levelOf(id);
+  return Object.fromEntries(
+    dropLevels(props.rows, shownOrder(), id).map((level) => [level, level === active ? "active" : "possible"])
+  );
+});
+// Where the checkboxes of normal items start, and the height of the add row, which gets no
+// lines. Keeps its value after the drop, for the lines that fade out.
+const guide = ref({ x: 0, end: 0 });
+function measureGuides(id: string) {
+  const list = ItemsView.value;
+  const row = list?.querySelector(`:scope > [data-row-id="${CSS.escape(id)}"] .checklist-item-row`);
+  const checkbox = row?.querySelector('[role="checkbox"]');
+  if (!list || !row || !checkbox) return; // a heading
+  const indent = parseFloat(getComputedStyle(row).paddingLeft);
+  guide.value = {
+    x: checkbox.getBoundingClientRect().left - list.getBoundingClientRect().left - indent,
+    end: list.querySelector(":scope > .no-drag")?.getBoundingClientRect().height ?? 0,
+  };
+}
+
+// Dragging sideways indents and outdents. The drag and drop library only knows the
+// order, so the pointer is followed here: `dragover` while the browser drags (mouse),
+// `pointermove` while the library does (touch).
+const draggedId = ref<string | null>(null);
+const wantedLevel = ref<ItemLevel>(0);
+let pressX = 0;
+let pressedByMouse = false;
+let baseLevel: ItemLevel = 0;
+
+function onPress(event: PointerEvent) {
+  pressX = event.clientX;
+  pressedByMouse = event.pointerType === "mouse";
+}
+
+function followPointer(event: MouseEvent) {
+  wantedLevel.value = gestureLevel(baseLevel, wantedLevel.value, event.clientX - pressX);
+}
+// What ended the drag, seen before the library sees it: it reports a cancelled drag like
+// a drop. The browser sends `drop` for a release anywhere on the page, so only `dragend`
+// is left for Escape or a release outside the window.
+const END_EVENTS = ["drop", "dragend", "pointerup", "pointercancel"] as const;
+let endedBy = "";
+const noteEnd = (event: Event) => {
+  endedBy = event.type;
+};
+
+function startIndentGesture(id: string) {
+  endedBy = "";
+  measureGuides(id);
+  baseLevel = wantedLevel.value = rowsById.value.get(id)?.level ?? 0;
+  draggedId.value = id;
+  document.addEventListener("dragover", followPointer, true);
+  document.addEventListener("pointermove", followPointer, true);
+  for (const type of END_EVENTS) document.addEventListener(type, noteEnd, true);
+}
+function endIndentGesture() {
+  draggedId.value = null;
+  document.removeEventListener("dragover", followPointer, true);
+  document.removeEventListener("pointermove", followPointer, true);
+  for (const type of END_EVENTS) document.removeEventListener(type, noteEnd, true);
+}
+onBeforeUnmount(endIndentGesture);
+
+// A short buzz when the level that results changes, because the finger covers the row. Not
+// for the start and the end of the drag, where there is no level before or after. A pen
+// drags like a finger. Not every browser can vibrate.
+watch(
+  () => (draggedId.value === null ? null : levelOf(draggedId.value)),
+  (level, before) => {
+    if (level !== null && before !== null && !pressedByMouse) navigator.vibrate?.(10);
+  }
+);
 
 // Rows folded away until the drop. An item takes its subitems along, so they must not
 // stay behind as if they did not. While a heading is dragged all items are hidden: what
@@ -120,6 +212,7 @@ function idsToFold(id: string): Set<string> {
 
 function onDragStarted(id: string) {
   dragInProgress = true;
+  startIndentGesture(id);
   const folded = idsToFold(id);
   // Not in the same tick: browsers cancel a native drag when the layout changes
   // during dragstart.
@@ -163,8 +256,10 @@ const [ItemsView, draggableItems] = useDragAndDrop(checklistItems, {
     sectionDrag.value = false;
     const draggedItem = event.draggedNode.data.value as CheckListItemType;
     const allItems = event.values as CheckListItemType[];
+    const cancelled = endedBy === "dragend" || endedBy === "pointercancel";
     // A copy: resetting the list below would change the order the surface gets.
-    emit("reorder", [...allItems], draggedItem);
+    if (!cancelled) emit("reorder", [...allItems], draggedItem, wantedLevel.value);
+    endIndentGesture();
     dropCount.value++;
     void unfold(draggedItem.id);
   },
@@ -174,6 +269,39 @@ const [ItemsView, draggableItems] = useDragAndDrop(checklistItems, {
 </script>
 
 <style scoped>
+/* The lines for the two levels while an item is dragged. A background, because FormKit
+   takes every element in the list for an item. They run in the gap before the checkboxes,
+   which for subitems is also the gap between checkbox and text of the normal items.
+   Gradients do not animate, but registered numbers do. */
+@property --guide-0 {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+@property --guide-1 {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+.item-list {
+  --guide-color-0: color-mix(in srgb, currentColor var(--guide-0), transparent);
+  --guide-color-1: color-mix(in srgb, currentColor var(--guide-1), transparent);
+  background-image:
+    linear-gradient(var(--guide-color-0), var(--guide-color-0)),
+    linear-gradient(var(--guide-color-1), var(--guide-color-1));
+  /* Without the padding that useDragFold adds. */
+  background-origin: content-box;
+  background-size: 2px calc(100% - var(--guide-end));
+  background-position:
+    calc(var(--guide-x) - 7px) 0,
+    calc(var(--guide-x) + 1.5rem - 7px) 0; /* 1.5rem: pl-6 of the subitem rows */
+  background-repeat: no-repeat;
+  transition: --guide-0 0.15s ease, --guide-1 0.15s ease;
+}
+.item-list[data-guide-0] { --guide-0: 30%; }
+.item-list[data-guide-1] { --guide-1: 30%; }
+.item-list[data-guide-0="active"] { --guide-0: 70%; }
+.item-list[data-guide-1="active"] { --guide-1: 70%; }
 /* Touch "picked up" cue: the longPress timer adds .list-item-longpress to the
    dragged <li> once the press-and-hold threshold is met, before the synthetic
    drag begins — immediate feedback that the row is now grabbable. Kept subtle
@@ -183,5 +311,18 @@ const [ItemsView, draggableItems] = useDragAndDrop(checklistItems, {
   background-color: rgb(0 0 0 / 0.06);
   border-radius: 0.375rem;
   transition: background-color 0.12s ease;
+}
+/* The item the dragged one will belong to. From the text color, which fits every card
+   color. Nothing here may change the layout, or the drag gets confused. */
+:deep(.checklist-item-row),
+.subitem-context {
+  transition: background-color 0.12s ease, box-shadow 0.12s ease, opacity 0.12s ease;
+}
+[data-drop-parent] :deep(.checklist-item-row),
+.subitem-context[data-drop-parent] {
+  background-color: color-mix(in srgb, currentColor 16%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, currentColor 55%, transparent);
+  border-radius: 0.375rem;
+  opacity: 1;
 }
 </style>

@@ -1,3 +1,4 @@
+import { randomUuid } from "@/utils/uuid";
 import { defineStore } from "pinia";
 import type { Pinia } from "pinia";
 import { isLocalFirstEnabled } from "@/utils/localFirst";
@@ -31,6 +32,7 @@ import {
   sectionCounts,
   sectionItems,
   type ItemKind,
+  type ItemLevel,
   type PositionWrite,
   type SectionCounts,
 } from "@/utils/itemTree";
@@ -146,10 +148,10 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
      * Returns false when a section cannot be moved because only a part of the card is
      * available: the unknown items would be left behind in another section.
      */
-    async reorderChecklistItems(checkListId: string, newOrder: CheckListItemType[], movedItem: CheckListItemType): Promise<boolean> {
+    async reorderChecklistItems(checkListId: string, newOrder: CheckListItemType[], movedItem: CheckListItemType, level?: ItemLevel): Promise<boolean> {
       if (isHeading(movedItem) && !(await this.ensureAllItemsLoaded(checkListId))) return false;
       const items = this.checkListsItems[checkListId] ?? [];
-      await this.applyPositions(checkListId, planDrop(items, newOrder.map((i) => i.id), movedItem.id));
+      await this.applyPositions(checkListId, planDrop(items, newOrder.map((i) => i.id), movedItem.id, level));
       return true;
     },
     /**
@@ -618,7 +620,7 @@ export const useCheckListsItemStore = defineStore("checkListitem", {
       const list = this.checkListsItems[checkListId] ?? (this.checkListsItems[checkListId] = []);
       // Client-generated id (or a caller-supplied one) — the create op's `id`, so
       // the eventual server row and delta upsert share it with no duplicate.
-      const id = checklistitem?.id ?? crypto.randomUUID();
+      const id = checklistitem?.id ?? randomUuid();
       const now = new Date().toISOString();
       // The server assigns `position.index` online; offline we append past the
       // largest existing index (WI-8 decision — full reorder is WI-9). A caller
