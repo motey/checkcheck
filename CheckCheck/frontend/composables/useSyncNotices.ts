@@ -4,6 +4,8 @@ import { useOutbox } from "@/composables/useOutbox";
 import { useCheckListsStore } from "@/stores/checklist";
 import { isLocalFirstEnabled } from "@/utils/localFirst";
 import { useCheckListsLabelStore } from "@/stores/label";
+import { usePublicConfigStore } from "@/stores/publicConfig";
+import { imageProblemText } from "@/utils/imageProblems";
 import { applyDelta, hasItemsToReload, markItemsForReload, reloadCard } from "@/utils/localSnapshot";
 import { cardsToRereadAfter, isCardCopyKind, type OutboxEvent, type OutboxOp } from "@/utils/outbox";
 
@@ -117,7 +119,7 @@ export const useSyncNotices = createSharedComposable(() => {
       return;
     }
     if (e.type !== "op-dropped") return;
-    droppedOp(e.op, e.status);
+    droppedOp(e.op, e.status, e.code);
   }
 
   // A 403 is NOT proof the card is gone: a permission *downgrade* (edit→view)
@@ -127,7 +129,7 @@ export const useSyncNotices = createSharedComposable(() => {
   const impliesRowGone = (status: number | undefined): boolean =>
     status === 403 || status === 404 || status === 409 || status === 410;
 
-  function droppedOp(op: OutboxOp, status: number | undefined): void {
+  function droppedOp(op: OutboxOp, status: number | undefined, code: string | undefined): void {
     if (op.entityType === "checklist") {
       const key = `dropped:checklist:${op.entityId}`;
       const name = cardName(op.entityId);
@@ -184,6 +186,8 @@ export const useSyncNotices = createSharedComposable(() => {
       });
     } else if (op.entityType === "label") {
       droppedLabelOp(op, status);
+    } else if (op.entityType === "image") {
+      droppedImageOp(op, status, code);
     }
   }
 
@@ -207,6 +211,28 @@ export const useSyncNotices = createSharedComposable(() => {
         ? "The label or the card may no longer be shared with you, or you may not add cards to this label."
         : "Only the owner of the card can remove it from a shared label.",
       icon: "i-lucide-ban",
+      color: "error",
+    });
+  }
+
+  function droppedImageOp(op: OutboxOp, status: number | undefined, code: string | undefined): void {
+    const clId = op.request.pathParams?.checklist_id;
+    if (!clId) return;
+    const card = `“${cardName(clId)}”`;
+    // Its photo is gone from this device, so do not wait for the card to be read again.
+    if (op.kind === "create") {
+      checkListStore._setImages(clId, (images) => images.filter((image) => image.id !== op.entityId));
+    }
+    if (isLocalFirstEnabled()) void reloadCard(pinia, clId);
+    // Moving or removing an image that is gone needs no message.
+    if (op.kind !== "create" && status !== 403) return;
+    // Several photos are often refused for the same reason, that is one message.
+    if (!firstInWindow(`dropped:image:${clId}:${op.kind}:${code ?? status}`)) return;
+    const what = op.kind === "create" ? "added to" : op.kind === "delete" ? "removed from" : "moved on";
+    toast.add({
+      title: `An image couldn’t be ${what} ${card}`,
+      description: imageProblemText(code, usePublicConfigStore(pinia).imageLimits, status),
+      icon: "i-lucide-image-off",
       color: "error",
     });
   }

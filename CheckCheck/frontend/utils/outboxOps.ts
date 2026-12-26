@@ -35,6 +35,8 @@ const CHECKLIST_COLLECTION_PATH = "/api/checklist";
 const CHECKLIST_PATH = "/api/checklist/{checklist_id}";
 const CHECKLIST_POSITION_PATH = "/api/checklist/{checklist_id}/position";
 const CHECKLIST_LABEL_PATH = "/api/checklist/{checklist_id}/label/{label_id}";
+const CHECKLIST_IMAGE_COLLECTION_PATH = "/api/checklist/{checklist_id}/image";
+const CHECKLIST_IMAGE_PATH = "/api/checklist/{checklist_id}/image/{image_id}";
 const CHECKLIST_DUPLICATE_PATH = "/api/checklist/{checklist_id}/duplicate";
 const CHECKLIST_MOVE_CHECKED_PATH = "/api/checklist/{checklist_id}/items/move-checked";
 
@@ -481,6 +483,7 @@ export function checklistPositionOp(
 export interface CardCopyOpBody {
   position?: { index: number; pinned?: boolean };
   item_ids?: Record<string, string>;
+  image_ids?: Record<string, string>;
 }
 
 function cardCopyOp(
@@ -511,6 +514,55 @@ export function checklistDuplicateOp(sourceId: string, newId: string, body: Card
 /** `POST /api/checklist/{id}/items/move-checked`: move the checked items to a new card. */
 export function checklistMoveCheckedOp(sourceId: string, newId: string, body: CardCopyOpBody): OutboxOpInput {
   return cardCopyOp("move_checked", CHECKLIST_MOVE_CHECKED_PATH, sourceId, newId, body);
+}
+
+// ── Image builders (issue #49) ───────────────────────────────────────────────
+//
+// The body of the upload is not in the op: the photo is in utils/photoDb.ts under the
+// image id, and the transport (composables/useOutbox.ts) adds it.
+
+/** `POST /api/checklist/{id}/image?id=&index=`: a replay returns the existing image. */
+export function imageCreateOp(checkListId: string, imageId: string, index: number): OutboxOpInput {
+  return {
+    entityType: "image",
+    entityId: imageId,
+    kind: "create",
+    request: {
+      method: "post",
+      path: CHECKLIST_IMAGE_COLLECTION_PATH,
+      pathParams: { checklist_id: checkListId },
+      query: { id: imageId, index },
+    },
+  };
+}
+
+/** `PATCH /api/checklist/{id}/image/{imageId}`: move it. The last move wins. */
+export function imagePositionOp(checkListId: string, imageId: string, index: number): OutboxOpInput {
+  return {
+    entityType: "image",
+    entityId: imageId,
+    kind: "position",
+    request: {
+      method: "patch",
+      path: CHECKLIST_IMAGE_PATH,
+      pathParams: { checklist_id: checkListId, image_id: imageId },
+      body: { index },
+    },
+  };
+}
+
+/** `DELETE /api/checklist/{id}/image/{imageId}`. Repeating it is not an error. */
+export function imageDeleteOp(checkListId: string, imageId: string): OutboxOpInput {
+  return {
+    entityType: "image",
+    entityId: imageId,
+    kind: "delete",
+    request: {
+      method: "delete",
+      path: CHECKLIST_IMAGE_PATH,
+      pathParams: { checklist_id: checkListId, image_id: imageId },
+    },
+  };
 }
 
 // ── Checklist⇄label association builders (WI-9) ───────────────────────────────

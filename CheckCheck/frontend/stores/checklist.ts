@@ -12,7 +12,15 @@ import {
   checklistPositionOp,
   checklistUpdateOp,
   fractionalIndexBetween,
+  imageCreateOp,
+  imageDeleteOp,
+  imagePositionOp,
 } from "@/utils/outboxOps";
+import { imageSlotsLeft, nextImageIndex, planImageMove, sortImages } from "@/utils/cardImages";
+import type { PreparedImage } from "@/utils/imagePrepare";
+import { ImageProblem } from "@/utils/imageProblems";
+import { removePhotos, savePhoto } from "@/utils/photoDb";
+import { usePublicConfigStore } from "@/stores/publicConfig";
 import { planCardCopy, planCopyPlacement, type CardCopyMode, type CopyPlacement } from "@/utils/cardCopy";
 import { noteCardLeave, noteCardSpawn } from "@/utils/cardMotion";
 
@@ -327,6 +335,93 @@ export const useCheckListsStore = defineStore("checkList", {
         }
       }
     },
+    /**
+     * Put a prepared photo at the end of the card. It shows right away, the upload is
+     * queued. Nothing changes when the photo cannot be stored on this device.
+     * @throws ImageProblem
+     */
+    async addImage(checkListId: string, photo: PreparedImage): Promise<void> {
+      const { maxPerCard } = usePublicConfigStore().imageLimits;
+      const assertRoom = () => {
+        if (!imageSlotsLeft(this.get(checkListId)?.images ?? [], maxPerCard)) {
+          throw new ImageProblem("image_card_limit");
+        }
+      };
+      assertRoom();
+      const id = randomUuid();
+      if (!isLocalFirstEnabled()) {
+        const { $checkapi } = useNuxtApp();
+        const image = await $checkapi("/api/checklist/{checklist_id}/image", {
+          method: "post",
+          path: { checklist_id: checkListId },
+          query: { id },
+          // The generated type of a binary body is `string`.
+          body: photo.blob as any,
+          skipErrorToast: true,
+        });
+        this._setImages(checkListId, (images) => [...images.filter((i) => i.id !== id), image]);
+        return;
+      }
+      await savePhoto(id, photo.blob);
+      try {
+        assertRoom(); // again, storing takes a moment
+      } catch (err) {
+        await removePhotos([id]);
+        throw err;
+      }
+      const card = this.get(checkListId);
+      if (!card) return removePhotos([id]);
+      const index = nextImageIndex(card.images ?? []);
+      const { type: mime_type, size } = photo.blob;
+      const image: CardImageType = { id, mime_type, size, width: photo.width, height: photo.height, index };
+      this._setImages(checkListId, (images) => [...images, image]);
+      useOutbox().enqueue(imageCreateOp(checkListId, id, index));
+    },
+    /** Move an image to place `to`, counted without the image itself. */
+    async moveImage(checkListId: string, imageId: string, to: number): Promise<void> {
+      const changes = planImageMove(this.get(checkListId)?.images ?? [], imageId, to);
+      const indexes = new Map(changes.map((change) => [change.id, change.index]));
+      this._setImages(checkListId, (images) =>
+        images.map((image) => ({ ...image, index: indexes.get(image.id) ?? image.index }))
+      );
+      for (const { id, index } of changes) {
+        if (isLocalFirstEnabled()) {
+          useOutbox().enqueue(imagePositionOp(checkListId, id, index));
+          continue;
+        }
+        const { $checkapi } = useNuxtApp();
+        try {
+          await $checkapi("/api/checklist/{checklist_id}/image/{image_id}", {
+            method: "patch",
+            path: { checklist_id: checkListId, image_id: id },
+            body: { index },
+          });
+        } catch (error) {
+          await this.refresh(checkListId); // back to the order of the server
+          throw error;
+        }
+      }
+    },
+    async removeImage(checkListId: string, imageId: string): Promise<void> {
+      if (isLocalFirstEnabled()) {
+        this._setImages(checkListId, (images) => images.filter((image) => image.id !== imageId));
+        // Cancels an upload that is still queued.
+        useOutbox().enqueue(imageDeleteOp(checkListId, imageId));
+        return;
+      }
+      const { $checkapi } = useNuxtApp();
+      await $checkapi("/api/checklist/{checklist_id}/image/{image_id}", {
+        method: "delete",
+        path: { checklist_id: checkListId, image_id: imageId },
+      });
+      this._setImages(checkListId, (images) => images.filter((image) => image.id !== imageId));
+    },
+    /** Change the images of a card in every list that has it. */
+    _setImages(checkListId: string, change: (images: CardImageType[]) => CardImageType[]) {
+      for (const card of [...this.checkLists, ...(this.searchResults ?? [])]) {
+        if (card.id === checkListId) card.images = sortImages(change(card.images ?? []));
+      }
+    },
     async setPinned(checkListId: string, pinned: boolean = true) {
       if (!checkListId) throw new Error("Checklistid empty");
       const checkList = await this.fetch(checkListId);
@@ -593,6 +688,7 @@ export const useCheckListsStore = defineStore("checkList", {
         },
         labels: [],
         private_label_ids: [],
+        images: [],
       } as CheckListType;
       // A brand-new card starts with an empty, fully-loaded item list so the
       // board renders it without the (offline-failing) refetch the online path
@@ -683,7 +779,11 @@ export const useCheckListsStore = defineStore("checkList", {
       noteCardSpawn(newId, sourceId);
       if (!this.checkLists.some((c) => c.id === newId)) this.checkLists.push(plan.card);
       this._sort();
-      const body = { position: { index: placement.index, pinned: placement.pinned }, item_ids: plan.itemIds };
+      const body = {
+        position: { index: placement.index, pinned: placement.pinned },
+        item_ids: plan.itemIds,
+        image_ids: plan.imageIds,
+      };
       useOutbox().enqueue(
         mode === "duplicate"
           ? checklistDuplicateOp(sourceId, newId, body)

@@ -1,4 +1,5 @@
 import { defineStore } from "pinia";
+import type { ImageLimits } from "@/utils/imageProblems";
 
 // Server feature flags the web client needs to decide which sharing UI to
 // render (P0.2). Fetched once from the unauthenticated `GET /api/public-config`
@@ -58,6 +59,12 @@ export const usePublicConfigStore = defineStore("publicConfig", {
     // the client can read it as "render that field or not".
     publicLinkEmailEnabled: (state): boolean =>
       state.config?.sharing_public_link_email_enabled ?? false,
+    // Whether images can be added to cards. Existing ones are shown either way.
+    imagesEnabled: (state): boolean => state.config?.images_enabled ?? false,
+    imageLimits: (state): ImageLimits => ({
+      maxFileSize: state.config?.image_max_file_size ?? null,
+      maxPerCard: state.config?.image_max_per_card ?? null,
+    }),
   },
   actions: {
     async fetch(): Promise<PublicConfigType | null> {

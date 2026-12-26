@@ -65,7 +65,7 @@ export interface CardCopyOptions {
   pinned: boolean;
   /** ISO timestamp for the optimistic rows. */
   now: string;
-  /** Id generator for the item copies (randomUuid in the app). */
+  /** Id generator for the copies of items and images (randomUuid in the app). */
   newItemId: () => string;
 }
 
@@ -76,6 +76,8 @@ export interface CardCopyPlan {
   items: CheckListItemType[];
   /** Source item id -> copy id, sent with the op so the server uses the same ids. */
   itemIds: Record<string, string>;
+  /** The same for the images. Both actions copy all of them. */
+  imageIds: Record<string, string>;
   fullyLoaded: boolean;
   counts: ItemCounts;
   /** Move only: the loaded source items that leave the source card. */
@@ -128,6 +130,12 @@ export function planCardCopy(mode: CardCopyMode, source: CardCopySource, opts: C
     : { total: source.counts.total, checked: 0, unchecked: source.counts.total };
 
   const src = source.card;
+  const imageIds: Record<string, string> = {};
+  const images = (src.images ?? []).map((image) => {
+    const id = opts.newItemId();
+    imageIds[image.id] = id;
+    return { ...image, id };
+  });
   const card = {
     id: opts.newId,
     name: suffixedName(src.name, CARD_COPY_NAME_SUFFIX[mode]),
@@ -149,12 +157,14 @@ export function planCardCopy(mode: CardCopyMode, source: CardCopySource, opts: C
     },
     labels: labelsForCopy(src),
     private_label_ids: [],
+    images,
   } as CheckListType;
 
   return {
     card,
     items,
     itemIds,
+    imageIds,
     fullyLoaded: source.fullyLoaded,
     counts,
     movedSourceItemIds: moving ? pickedIds : new Set(),

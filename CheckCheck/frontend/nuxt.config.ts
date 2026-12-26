@@ -48,6 +48,7 @@ export default defineNuxtConfig({
         "lucide:database-backup",
         "lucide:list-end",
         "lucide:download",
+        "lucide:image-off",
         "lucide:server-crash",
       ],
     },
@@ -80,6 +81,20 @@ export default defineNuxtConfig({
     },
   },
   vite: {
+    $client: {
+      build: {
+        rolldownOptions: {
+          output: {
+            // The HEIC converter (utils/imagePrepare.ts) gets a name, so that the service
+            // worker can leave it out. All others are named as Nuxt does by default.
+            chunkFileNames: (chunk) =>
+              chunk.moduleIds.some((id) => id.includes("/heic-to/"))
+                ? "_nuxt/heic-converter.[hash].js"
+                : "_nuxt/[hash].js",
+          },
+        },
+      },
+    },
     server: {
       hmr: {
         protocol: "ws",
@@ -145,6 +160,8 @@ export default defineNuxtConfig({
     },
     workbox: {
       globPatterns: ["**/*.{js,css,html,ico,png,svg,woff,woff2}"],
+      // 3 MB that few people need, see `chunkFileNames`.
+      globIgnores: ["**/heic-converter*"],
       // SPA fallback: offline navigations to client-only routes (/login,
       // /card/:id, /p/:token) resolve to the precached shell.
       navigateFallback: "/",

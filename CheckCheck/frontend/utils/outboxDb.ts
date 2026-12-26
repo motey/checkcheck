@@ -78,6 +78,12 @@ function open(): Promise<IDBPDatabase> {
   return dbPromise;
 }
 
+/** All stored ops. Unlike `load` of the store it throws when they cannot be read. */
+export async function loadStoredOps(): Promise<OutboxOp[]> {
+  if (!available()) return [];
+  return (await (await open()).getAll(STORE)) as OutboxOp[];
+}
+
 function available(): boolean {
   return typeof indexedDB !== "undefined";
 }
@@ -129,10 +135,8 @@ export function createOutboxStore(opts?: { onStorageError?: () => void }): Outbo
 
   return {
     async load(): Promise<OutboxOp[]> {
-      if (!available()) return [];
       try {
-        const db = await open();
-        const ops = (await db.getAll(STORE)) as OutboxOp[];
+        const ops = await loadStoredOps();
         return ops.sort((a, b) => a.seq - b.seq);
       } catch (err) {
         console.error("[outbox] failed to load queued ops", err);

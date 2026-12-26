@@ -343,9 +343,12 @@ async function rebuildFromFull(pinia: Pinia, res: ChangesResponseType): Promise<
   // edits/deletes of rows the reset DB never knew would drain to a silent 404
   // (finding #5). Drop them here and surface one aggregate notice; surviving
   // creates + edits of still-known rows keep draining. `knownIds` is every id the
-  // resync carries (cards + items + labels) — the rows the reset server accepts.
+  // resync carries (cards + images + items + labels) — the rows the reset server accepts.
   const knownIds = new Set<string>();
-  for (const cl of res.checklists) knownIds.add(cl.id);
+  for (const cl of res.checklists) {
+    knownIds.add(cl.id);
+    for (const image of cl.images ?? []) knownIds.add(image.id);
+  }
   for (const item of res.items) knownIds.add(item.id);
   for (const label of res.labels) knownIds.add(label.id);
   try {
@@ -366,7 +369,8 @@ async function rebuildFromFull(pinia: Pinia, res: ChangesResponseType): Promise<
   // returns it (finding B4). Capture the optimistic row (and its cached items)
   // now, before the overwrite, and re-insert it after: the surviving queued ops
   // keep draining, so the offline card stays visible the whole time.
-  const queuedCreates = useOutbox().queuedCreateIds("checklist");
+  const outbox = useOutbox();
+  const queuedCreates = outbox.queuedCreateIds("checklist");
   const survivingCards: CheckListType[] = [];
   const survivingItems: Record<string, CheckListItemType[]> = {};
   if (queuedCreates.size > 0) {
@@ -377,6 +381,13 @@ async function rebuildFromFull(pinia: Pinia, res: ChangesResponseType): Promise<
         survivingItems[card.id] = itemStore.checkListsItems[card.id] ?? [];
       }
     }
+  }
+
+  // A photo that still waits for its upload stays on its card.
+  const fieldGuard = outbox.fieldGuard();
+  for (const card of res.checklists) {
+    const local = checkListStore.checkLists.find((c) => c.id === card.id);
+    if (local && fieldGuard.isEditing("checklist", card.id, "images")) card.images = local.images;
   }
 
   // Group the flat item list by checklist. A since=0 pull ships every live item,

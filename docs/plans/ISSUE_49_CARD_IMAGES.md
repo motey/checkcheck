@@ -5,7 +5,7 @@ Branch: `feat/issue-49-card-images`, based on `release/1.2.0-beta.2`. Started 20
 | Package | Content | State |
 |---|---|---|
 | B1 | storage, processing, table, API, change feed, copy, quota, clean-up, backend tests | done 2026-12-26 |
-| F1 | client: types, rules, image preparation, local blob store, outbox, delta | open |
+| F1 | client: types, rules, image preparation, local photo store, outbox, delta, store actions, unit tests | done 2026-12-26 |
 | F2 | board: cover, gallery, viewer, public link, offline cache for previews | open |
 | F3 | editor: add (picker, camera, drop, paste), reorder, remove, quota in the settings | open |
 | R1 | E2E, user docs, changelog, screenshots, phone check by Tim | open |
@@ -89,29 +89,37 @@ deleted: a wrong or empty database next to the right folder must not cost any ph
 **For R1:** the compose examples in `README.md`, `docs/deployment.md` and
 `docs/production-stack.md` need the volume line, `docs/UPGRADING.md` the step for existing
 installations, `docs/administration.md` the folder in the backup, and the proxy notes the
-body size (nginx allows 1 MB by default). The development seed data has no images yet.
+body size (nginx allows 1 MB by default). The licence of `heic-to` (LGPL-3.0) needs a
+mention next to the MIT licence of the app. The development seed data has no images yet.
 
 ## Client
 
-**F1**
-* Types from `openapi.json`; `utils/cardImages.ts`: order, cover or gallery, tile layout,
-  URLs (card and public link), limits, index between two images.
-* `utils/imagePrepare.ts`: type from the header, HEIC/HEIF/AVIF to JPEG, long edge at most
-  4096 px, one photo at a time. The browser decodes HEIC where it can (Safari); otherwise a
-  library that is loaded on demand and is not part of the start bundle. Offline without
-  the library: a clear message.
-* Photo data in its own IndexedDB store, keyed by image id. The outbox op only names the id,
-  so loading the queue does not load photos. Written before the op, removed after `op-done`
-  and `op-dropped`, cleared on account switch and logout. If it cannot be stored: warning,
-  and no card change.
-* Outbox entity `image` with `create`, `position`, `delete`. To check in `utils/outbox.ts`:
-  `coalesce` (create then delete cancels out and drops the photo), `isChecklistChild`,
-  `cardIdOf`, `dependsOn` (copy of a card with queued images), `partitionResync`,
-  `pendingChecklistIds`, `outboxFieldGuard` (`images` is protected like `labels`),
-  `opOwnWrites`. After a refused op the card has to be read again, like for a refused label.
-* `op-dropped` has to pass on `detail.code`, for the toast that says why.
-* `planCardCopy`: images with `image_ids`; until the copy is on the server its images show
-  the files of the source.
+**F1** (done)
+* `utils/cardImages.ts`: order, cover or gallery, tiles, preview size, URLs (card and public
+  link), room on the card, `planImageMove`. Two devices can pick the same index offline, then
+  a move numbers all images again.
+* `utils/imagePrepare.ts`: type from the header, HEIC and AVIF to JPEG, long edge at most
+  4096 px, one photo at a time. Files that fit are passed on unchanged, animations always.
+  Checked in Chromium with real files, HEIC included.
+* HEIC: the browser decodes it where it can (Safari), otherwise `heic-to` (libheif,
+  LGPL-3.0, 3 MB). It is loaded on demand from a chunk of its own, `heic-converter.*.js`,
+  which `nuxt.config.ts` keeps out of the service worker. Offline: a clear message.
+* `utils/photoDb.ts`: photos in a database of their own, keyed by image id. Written before
+  the op, removed after `op-done`, `op-dropped` and the new `op-discarded` (cancelled by a
+  delete, or dropped by a resync), cleared on account switch and logout. Photos without an
+  op are removed after a day.
+* A photo that is missing here is sent as an empty upload: another tab may have been faster,
+  and the server answers a known id before it reads the body. If not, the reason is
+  `image_lost`.
+* Outbox entity `image` with `create`, `position`, `delete`. `images` is protected like
+  `labels` while an op is queued, but never reported as a conflict.
+* `op-dropped` carries `code`. `utils/imageProblems.ts` has the text for each reason, also
+  for those that come up on the device. A refused image leaves the card at once.
+* `useOutbox().imageSources`: where images are that the server cannot deliver yet, a photo on
+  this device or the source card of a queued copy. **F2 has to ask it before it uses
+  `imageUrl`.**
+* Store actions in `stores/checklist.ts`: `addImage`, `moveImage`, `removeImage`. `addImage`
+  takes the result of `prepareImage` and throws an `ImageProblem`.
 
 **F2**
 * `CardParts/ImageArea.vue` for card and public link, viewer as an overlay. Exactly one
