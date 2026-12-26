@@ -215,6 +215,10 @@ test.describe("subitems", () => {
 
   test("dragging sideways indents and outdents", async ({ page }) => {
     const card = await makeCard(page, "Bag Soap Map Tent -Pegs");
+    await page.addInitScript(() => {
+      (window as any).buzzes = 0;
+      Object.defineProperty(navigator, "vibrate", { value: () => ++(window as any).buzzes });
+    });
     const dialog = await openCard(page, card.name);
     await expect.poll(() => shownOutline(dialog)).toBe("Bag Soap Map Tent -Pegs");
 
@@ -240,6 +244,8 @@ test.describe("subitems", () => {
     expect(await dragSideways(page, row(dialog, "Tent"), -40)).toBe("0");
     await expect.poll(() => serverOutline(page, card.id)).toBe("Soap -Bag Map Tent -Pegs");
     await expect.poll(() => shownOutline(dialog)).toBe("Soap -Bag Map Tent -Pegs");
+    // The vibration is for touch only.
+    expect(await page.evaluate(() => (window as any).buzzes)).toBe(0);
   });
 
   /** The highlighted rows; "(X)" is a context line. */

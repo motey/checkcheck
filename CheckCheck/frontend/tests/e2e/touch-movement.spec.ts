@@ -86,16 +86,26 @@ async function touchHold(page: Page, loc: Locator, holdMs: number): Promise<bool
   return armed;
 }
 
+/** Record the calls of navigator.vibrate. Call it before the page loads; returns the calls since the last look. */
+async function recordBuzzes(page: Page) {
+  await page.addInitScript(() => {
+    (window as any).buzzes = [];
+    Object.defineProperty(navigator, "vibrate", { value: (pattern: unknown) => (window as any).buzzes.push(pattern) });
+  });
+  return () => page.evaluate(() => (window as any).buzzes.splice(0) as unknown[]);
+}
+
 /**
- * Drag the row of a list by touch: `dx` sideways, and to `toY` if given. `beforeDrop` can
- * look at the list with the finger still down. `end` "pointercancel" is what the browser
+ * Drag the row of a list by touch: `dx` sideways, and to `toY` if given. With `back` the
+ * finger returns to where it was sideways. `beforeDrop` can look at the list with the finger still down. `end` "pointercancel" is what the browser
  * sends when it takes the touch away.
  */
 async function touchDrag(
   page: Page,
   row: Locator,
-  { dx = 0, toY, beforeDrop, end = "pointerup" }: {
+  { dx = 0, back = false, toY, beforeDrop, end = "pointerup" }: {
     dx?: number;
+    back?: boolean;
     toY?: number;
     beforeDrop?: () => Promise<void>;
     end?: "pointerup" | "pointercancel";
@@ -122,8 +132,12 @@ async function touchDrag(
     // The list is rendered anew between two moves, as with a real finger.
     await page.waitForTimeout(30);
   }
+  for (let i = 9; back && i >= 0; i--) {
+    await send("pointermove", at.x + (dx * i) / 10, endY);
+    await page.waitForTimeout(30);
+  }
   await beforeDrop?.();
-  await send(end, at.x + dx, endY);
+  await send(end, back ? at.x : at.x + dx, endY);
 }
 
 // ── tests ─────────────────────────────────────────────────────────────────────
@@ -184,6 +198,7 @@ test.describe("touch movement", () => {
     for (const [kind, text] of [["heading", "Bath"], ["item", "Soap"], ["heading", "Food"], ["item", "Bread"]]) {
       await apiPost(page, `/api/checklist/${cl.id}/item`, { kind, text });
     }
+    const buzzes = await recordBuzzes(page);
 
     await page.goto("/");
     const card = page.locator("[data-testid=checklist-board] .checklist-preview").filter({ hasText: name });
@@ -210,8 +225,11 @@ test.describe("touch movement", () => {
     await page.waitForTimeout(350);
     await send("pointermove", 1);
     await expect(items).toHaveCount(0);
-    await send("pointerup", 1);
+    // A heading has no level that could change.
+    await send("pointermove", 40);
+    await send("pointerup", 40);
     await expect(items).toHaveCount(2);
+    expect(await buzzes()).toEqual([]);
   });
 
   test("dragging an item sideways by touch indents it, also while moving it", async ({ page }) => {
@@ -223,6 +241,7 @@ test.describe("touch movement", () => {
       (await (await page.request.get(`/api/checklist/${cl.id}/item?limit=999`)).json()).items
         .map((i: any) => `${"-".repeat(i.position.indentation)}${i.text}`)
         .join(" ");
+    const buzzes = await recordBuzzes(page);
 
     await page.goto("/");
     const card = page.locator("[data-testid=checklist-board] .checklist-preview").filter({ hasText: name });
@@ -264,10 +283,13 @@ test.describe("touch movement", () => {
     await expect(highlighted).toHaveCount(0);
     await noLines();
     await expect.poll(outline).toBe("Bag -Soap Map");
+    // One buzz when it snaps, none for the start and the drop.
+    expect(await buzzes()).toEqual([10]);
     // A subitem that is only picked up, and a drag that the browser cancels.
     await touchDrag(page, rows.nth(1), { beforeDrop: () => showsParent("Bag"), end: "pointercancel" });
     await expect(highlighted).toHaveCount(0);
     await noLines();
+    expect(await buzzes()).toEqual([]);
     // First in the list there is only one level.
     await touchDrag(page, rows.nth(0), {
       dx: 40,
@@ -278,8 +300,14 @@ test.describe("touch movement", () => {
       },
     });
     await noLines();
+    // The finger asks for another level, but the item does not get it.
+    expect(await buzzes()).toEqual([]);
     await touchDrag(page, rows.nth(1), { dx: -40, beforeDrop: () => expect(highlighted).toHaveCount(0) });
     await expect.poll(outline).toBe("Bag Soap Map");
+    expect(await buzzes()).toEqual([10]);
+    await touchDrag(page, rows.nth(1), { dx: 40, back: true });
+    await noLines();
+    expect(await buzzes()).toEqual([10, 10]);
 
     const last = (await rows.nth(2).boundingBox())!;
     await touchDrag(page, rows.nth(0), {
@@ -289,5 +317,22 @@ test.describe("touch movement", () => {
     });
     await expect(highlighted).toHaveCount(0);
     await expect.poll(outline).toBe("Soap Map -Bag");
+    expect(await buzzes()).toEqual([10]);
+
+    // Straight down into a group: the place changes the level, not the finger.
+    const middle = (await rows.nth(1).boundingBox())!;
+    await touchDrag(page, rows.nth(0), { toY: middle.y + middle.height * 0.8, beforeDrop: () => showsParent("Map") });
+    await expect.poll(outline).toBe("Map -Soap -Bag");
+    expect(await buzzes()).toEqual([10]);
+    await touchDrag(page, rows.nth(2), { dx: -40 });
+    await expect.poll(outline).toBe("Map -Soap Bag");
+    await touchDrag(page, rows.nth(1), { dx: -40 });
+    await expect.poll(outline).toBe("Map Soap Bag");
+    await buzzes();
+    // Straight down over normal items.
+    const bottom = (await rows.nth(2).boundingBox())!;
+    await touchDrag(page, rows.nth(0), { toY: bottom.y + bottom.height * 0.8 });
+    await expect.poll(outline).toBe("Soap Bag Map");
+    expect(await buzzes()).toEqual([]);
   });
 });

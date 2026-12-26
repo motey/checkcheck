@@ -106,11 +106,16 @@ in the gap between checkbox and text of the normal items instead of through the 
 letter. They leave out the "Add new item" row and the padding from `useDragFold.ts`. Section
 titles and context lines in the list have no such gap, there a line runs behind the text.
 
-### 4. Short vibration when it snaps
+### 4. Short vibration when it snaps (done)
 
 `navigator.vibrate?.(10)` when the level that results changes during a touch drag, not at
 the start and not for the mouse. Android only: iPhones do not have it in the browser, so
 nothing may depend on it.
+
+Built as a watcher in `ItemList.vue` on the level that `dropLevel()` gives, so it also buzzes
+when the row moves to a place where another level applies, and not when the finger asks for
+a level the item cannot get. The press decides between mouse and touch, a pen counts as
+touch, as in the library. Chrome ignores the call until the page was tapped once.
 
 ### 5. Finish
 

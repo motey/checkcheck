@@ -1,5 +1,5 @@
 <template>
-  <ul ref="ItemsView" @pointerdown.capture="pressX = $event.clientX" :style="{ '--guide-x': `${guide.x}px`, '--guide-end': `${guide.end}px` }"
+  <ul ref="ItemsView" @pointerdown.capture="onPress" :style="{ '--guide-x': `${guide.x}px`, '--guide-end': `${guide.end}px` }"
     :data-guide-0="guides[0]" :data-guide-1="guides[1]" class="item-list px-0 py-0 sm:px-0 sm:py-0 md:px-0 md:py-0 lg:px-0 lg:py-0">
     <!-- v-show, not a class: FormKit puts its own classes on the <li>, and a class
          binding would wipe them. -->
@@ -30,7 +30,7 @@
 // with the dropped order for the surface to persist however it persists things.
 import { useDragAndDrop } from "@formkit/drag-and-drop/vue";
 import { animations, parents, type DragState } from "@formkit/drag-and-drop";
-import { computed, onBeforeUnmount, provide, ref } from "vue";
+import { computed, onBeforeUnmount, provide, ref, watch } from "vue";
 import type { PropType } from "vue";
 import { dropLevel, dropLevels, dropParent, gestureLevel, isHeading, type ItemLevel, type ItemRow } from "@/utils/itemTree";
 
@@ -104,7 +104,13 @@ function measureGuides(id: string) {
 const draggedId = ref<string | null>(null);
 const wantedLevel = ref<ItemLevel>(0);
 let pressX = 0;
+let pressedByMouse = false;
 let baseLevel: ItemLevel = 0;
+
+function onPress(event: PointerEvent) {
+  pressX = event.clientX;
+  pressedByMouse = event.pointerType === "mouse";
+}
 
 function followPointer(event: MouseEvent) {
   wantedLevel.value = gestureLevel(baseLevel, wantedLevel.value, event.clientX - pressX);
@@ -122,6 +128,16 @@ function endIndentGesture() {
   document.removeEventListener("pointermove", followPointer, true);
 }
 onBeforeUnmount(endIndentGesture);
+
+// A short buzz when the level that results changes, because the finger covers the row. Not
+// for the start and the end of the drag, where there is no level before or after. A pen
+// drags like a finger. Not every browser can vibrate.
+watch(
+  () => (draggedId.value === null ? null : levelOf(draggedId.value)),
+  (level, before) => {
+    if (level !== null && before !== null && !pressedByMouse) navigator.vibrate?.(10);
+  }
+);
 
 // Rows folded away until the drop. An item takes its subitems along, so they must not
 // stay behind as if they did not. While a heading is dragged all items are hidden: what
