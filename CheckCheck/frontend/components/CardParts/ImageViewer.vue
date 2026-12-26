@@ -78,24 +78,7 @@
           />
         </template>
 
-        <UModal
-          v-model:open="confirming"
-          title="Delete image?"
-          :ui="{ content: 'max-w-sm w-[calc(100vw-1rem)] sm:w-full rounded-2xl ring ring-default' }"
-        >
-          <template #content>
-            <div class="p-4 sm:p-6 flex flex-col gap-4">
-              <div class="flex flex-col gap-1">
-                <h2 class="text-lg font-semibold">Delete image?</h2>
-                <p class="text-sm text-muted">The image will be removed from the card. This can't be undone.</p>
-              </div>
-              <div class="flex justify-end gap-2">
-                <UButton color="neutral" variant="ghost" label="Cancel" @click="confirming = false" />
-                <UButton color="error" label="Delete" data-testid="image-delete-confirm" @click="onDelete" />
-              </div>
-            </div>
-          </template>
-        </UModal>
+        <CardPartsImageDeleteConfirm v-model:open="confirming" @confirm="current && emit('delete', current.id)" />
       </div>
     </template>
   </UModal>
@@ -157,10 +140,6 @@ const fileName = computed(() => {
 });
 
 const confirming = ref(false);
-function onDelete(): void {
-  confirming.value = false;
-  if (current.value) emit("delete", current.value.id);
-}
 
 useEventListener("keydown", (event: KeyboardEvent) => {
   if (!current.value || confirming.value) return;

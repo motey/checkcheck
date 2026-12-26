@@ -1,7 +1,7 @@
 // Images on cards on a phone (issue #49).
 import { test, expect, type Page } from "@playwright/test";
 import { cardOnBoard, createCard } from "./helpers/labels";
-import { addImages } from "./helpers/images";
+import { addImages, png, serverImages } from "./helpers/images";
 
 const cards: string[] = [];
 test.afterEach(async ({ page }) => {
@@ -40,4 +40,25 @@ test("the viewer: swipe sideways for the next image, down to close", async ({ pa
   await expect(position).toHaveText("1 / 2");
   await swipe(page, 0, 200);
   await expect(page.getByTestId("image-viewer")).toHaveCount(0);
+});
+
+test("the button offers camera and photos", async ({ page }) => {
+  const card = await createCard(page, `Camera-${Date.now()}`);
+  cards.push(card.id);
+  await page.goto(`/card/${card.id}`);
+  const dialog = page.getByRole("dialog");
+  for (const [entry, capture, multiple] of [
+    ["add-image-camera", "environment", false],
+    ["add-image-gallery", null, true],
+  ] as const) {
+    await dialog.getByTestId("add-image").tap();
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByTestId(entry).tap();
+    const opened = await chooser;
+    expect(await opened.element().getAttribute("capture")).toBe(capture);
+    expect(opened.isMultiple()).toBe(multiple);
+    await opened.setFiles({ name: "a.png", mimeType: "image/png", buffer: png(100, 60) });
+  }
+  await expect(dialog.getByTestId("image-grid-tile")).toHaveCount(2);
+  await expect.poll(async () => (await serverImages(page, card.id)).length).toBe(2);
 });

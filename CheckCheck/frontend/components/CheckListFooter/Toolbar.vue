@@ -4,6 +4,7 @@
       <CheckListFooterButtonRestore v-if="isArchived" :checkListId="checkListId" />
       <CheckListFooterButtonArchive :checkListId="checkListId" />
       <CheckListFooterButtonColor :checkListId="checkListId" />
+      <CheckListFooterButtonAddImage :checkListId="checkListId" />
       <CheckListFooterButtonShare :checkListId="checkListId" />
       <CheckListFooterLabelsSelect :checkListId="checkListId" />
       <CheckListFooterButtonMoreOptionsMenu :checkListId="checkListId" />

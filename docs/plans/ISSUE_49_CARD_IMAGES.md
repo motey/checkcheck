@@ -7,7 +7,7 @@ Branch: `feat/issue-49-card-images`, based on `release/1.2.0-beta.2`. Started 20
 | B1 | storage, processing, table, API, change feed, copy, quota, clean-up, backend tests | done 2026-12-26 |
 | F1 | client: types, rules, image preparation, local photo store, outbox, delta, store actions, unit tests | done 2026-12-26 |
 | F2 | board: cover, gallery, viewer, public link, offline cache for previews | done |
-| F3 | editor: add (picker, camera, drop, paste), reorder, remove, quota in the settings | open |
+| F3 | editor: add (picker, camera, drop, paste), reorder, remove, quota in the settings | done |
 | R1 | E2E, user docs, changelog, screenshots, phone check by Tim | open |
 
 One local commit per package, never push without an order from Tim.
@@ -136,9 +136,17 @@ mention next to the MIT licence of the app. The development seed data has no ima
   account switch and logout.
 * Tests: `card-images.spec.ts`, `touch-images.spec.ts` (E2E), `cardImagesStore.spec.ts`.
 
-**F3**
-* Buttons in editor and card footer, hidden if `images_enabled` is false or the user may not
-  edit. Touch devices get "Take photo" and "Choose from gallery".
-* Drop onto the card must not collide with the drag and drop of cards and items (files only:
-  `dataTransfer.types` contains `Files`). Paste only takes over when the clipboard holds an
-  image and no text.
+**F3** (done)
+* `composables/useAddImages.ts` is the one way in for picker, camera, drop and paste: one
+  photo after the other, one message per reason. `CheckListFooter/Button/AddImage.vue` is in
+  the toolbar of the open card and of the board card, hidden if `images_enabled` is false or
+  the user may not edit. Touch devices (`pointer: coarse`) get "Take photo" and "Choose from
+  gallery", with a file input each, because `capture` sticks to the input.
+* Drop: the card takes drags with `Files` in the capture phase, so FormKit never sees them.
+  `pages/index.vue` swallows files dropped elsewhere, the browser would leave the app.
+* Paste: only in the open card, and only without `text/plain` on the clipboard.
+* `CardParts/ImageGrid.vue`: the open card shows all images, drag to move (press and hold on
+  touch), a button to remove with a question. Board and public link keep the four tiles.
+* Quota: `/settings/images`, "Image storage" in the user menu.
+* Tests: `card-images-editor.spec.ts`, `touch-images.spec.ts`, `imageTransfer.spec.ts`. Not
+  covered: moving a tile by touch, and the real camera. Both are for the phone check.
