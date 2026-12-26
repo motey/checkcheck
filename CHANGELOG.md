@@ -29,6 +29,11 @@ start. **To switch images on, add a volume for them**, see the
   reverse proxy has to allow uploads of this size. See
   [Images](docs/deployment.md#images).
 
+### Fixed
+
+- Folding the checked items of a card in and out is always quick. It used to take longer
+  the more checked items the card had.
+
 ## [1.2.0-beta.2] - 2026-12-26
 
 Items can be indented by dragging, and dragging headings and items is easier to follow,

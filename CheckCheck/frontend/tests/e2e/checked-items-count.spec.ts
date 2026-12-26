@@ -12,6 +12,8 @@
  *
  * Runs online (localFirst is the default path); the reactivity is store-driven,
  * not transport-driven.
+ *
+ * Also here: folding the checked section takes a fixed time (issue #47).
  */
 import { test, expect, type Page } from "@playwright/test";
 
@@ -78,5 +80,49 @@ test.describe("checked-items count reactivity", () => {
     await dialog.getByRole("button", { name: "Close" }).click();
     await expect(page.locator('[role="dialog"]:has(.checklist)')).toHaveCount(0, { timeout: 5_000 });
     await expect(card).toContainText(/1\s+checked items/, { timeout: 5_000 });
+  });
+
+  test.describe("with animations", () => {
+    test.use({ reducedMotion: "no-preference" });
+
+    test("folding a long checked section takes no longer than a short one", async ({ page }) => {
+      const cl = await apiPost(page, "/api/checklist", {
+        name: `CheckedFold-${Date.now()}`,
+        checked_items_seperated: true,
+        checked_items_collapsed: false,
+      });
+      cleanup.push(cl.id);
+      const count = 40;
+      for (let i = 0; i < count; i++) {
+        await apiPost(page, `/api/checklist/${cl.id}/item`, { text: `done ${i}`, state: { checked: true } });
+      }
+
+      await page.goto("/");
+      await page.locator("[data-testid=card-title]", { hasText: cl.name }).click();
+      const dialog = page.locator('[role="dialog"]:has(.checklist)');
+      const header = dialog.locator("[data-testid=editor-checked-section]");
+      await expect(header).toContainText(`${count} checked items`);
+      const section = dialog.locator("[data-collapse]");
+      await expect(section.locator("[data-testid=item-row]")).toHaveCount(count);
+
+      // The duration of each finished height transition, as the browser reports it.
+      await section.evaluate((el) => {
+        el.addEventListener("transitionend", (event) => {
+          const e = event as TransitionEvent;
+          if (e.target === el && e.propertyName === "height") {
+            el.setAttribute("data-durations", `${el.getAttribute("data-durations") ?? ""}${e.elapsedTime} `);
+          }
+        });
+      });
+
+      await header.click();
+      await expect(section).toHaveAttribute("data-collapse", "collapsed", { timeout: 5_000 });
+      await expect(section).toBeHidden();
+      await header.click();
+      await expect(section).toHaveAttribute("data-collapse", "expanded", { timeout: 5_000 });
+      const durations = ((await section.getAttribute("data-durations")) ?? "").trim().split(" ").map(Number);
+      expect(durations.length).toBeGreaterThanOrEqual(2);
+      expect(Math.max(...durations)).toBe(0.2);
+    });
   });
 });
