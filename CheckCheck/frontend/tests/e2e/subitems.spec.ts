@@ -321,6 +321,31 @@ test.describe("subitems", () => {
         .join(" ")
     );
 
+  test("a drag cancelled with Escape changes nothing, a release beside the list counts", async ({ page }) => {
+    const card = await makeCard(page, "Bag Soap Map Tent");
+    const dialog = await openCard(page, card.name);
+    await expect.poll(() => shownOutline(dialog)).toBe("Bag Soap Map Tent");
+    const writes: string[] = [];
+    page.on("request", (r) => {
+      if (r.method() !== "GET" && r.url().includes("/item")) writes.push(`${r.method()} ${r.url()}`);
+    });
+
+    await dragSideways(page, row(dialog, "Bag"), 40, row(dialog, "Map"), false);
+    await expect.poll(() => shownOutline(dialog)).toBe("Soap Map -Bag Tent");
+    await page.keyboard.press("Escape");
+    await expect.poll(() => shownOutline(dialog)).toBe("Bag Soap Map Tent");
+    await page.mouse.up();
+
+    // The next drag works, also with the pointer far outside the list at the end.
+    await dragSideways(page, row(dialog, "Soap"), 40, undefined, false);
+    await page.mouse.move(page.viewportSize()!.width - 5, 5, { steps: 5 });
+    await page.mouse.up();
+    await expect.poll(() => serverOutline(page, card.id)).toBe("Bag -Soap Map Tent");
+    await expect.poll(() => shownOutline(dialog)).toBe("Bag -Soap Map Tent");
+    // Only the one of the second drag.
+    expect(writes).toHaveLength(1);
+  });
+
   test("lines show the two levels until the drop", async ({ page }) => {
     const card = await makeCard(page, "Bag Soap Map -Pegs");
     const dialog = await openCard(page, card.name);

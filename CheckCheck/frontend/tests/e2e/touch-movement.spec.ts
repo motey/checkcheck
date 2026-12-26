@@ -97,8 +97,9 @@ async function recordBuzzes(page: Page) {
 
 /**
  * Drag the row of a list by touch: `dx` sideways, and to `toY` if given. With `back` the
- * finger returns to where it was sideways. `beforeDrop` can look at the list with the finger still down. `end` "pointercancel" is what the browser
- * sends when it takes the touch away.
+ * finger returns to where it was sideways. `beforeDrop` can look at the list with the
+ * finger still down. `end` "pointercancel" is what the browser sends when it takes the
+ * touch away.
  */
 async function touchDrag(
   page: Page,
@@ -328,6 +329,17 @@ test.describe("touch movement", () => {
     await expect.poll(outline).toBe("Map -Soap Bag");
     await touchDrag(page, rows.nth(1), { dx: -40 });
     await expect.poll(outline).toBe("Map Soap Bag");
+    await buzzes();
+    // Cancelled while it is moved and indented: nothing changes, also not later.
+    const under = (await rows.nth(1).boundingBox())!;
+    const shown = rows.locator("[data-testid=item-text-rendered]");
+    await touchDrag(page, rows.nth(0), {
+      dx: 40,
+      toY: under.y + under.height * 0.8,
+      beforeDrop: () => expect(shown).toHaveText(["Soap", "Map", "Bag"]),
+      end: "pointercancel",
+    });
+    await expect(shown).toHaveText(["Map", "Soap", "Bag"]);
     await buzzes();
     // Straight down over normal items.
     const bottom = (await rows.nth(2).boundingBox())!;

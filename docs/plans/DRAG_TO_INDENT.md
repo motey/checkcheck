@@ -117,6 +117,14 @@ when the row moves to a place where another level applies, and not when the fing
 a level the item cannot get. The press decides between mouse and touch, a pen counts as
 touch, as in the library. Chrome ignores the call until the page was tapped once.
 
+### Cancelled drags (added, done)
+
+The library reports a cancelled drag like a drop, so Escape or a touch the system takes away
+saved what was shown. Decided by Tim on 2026-12-26 to fix it here: `ItemList.vue` notes which
+event ended the drag, and `dragend` without `drop` or `pointercancel` changes nothing. A
+release beside the list still counts, one outside the browser window does not. The board has
+its own drag handling and is not changed.
+
 ### 5. Finish
 
 * Public link viewer: check that it has all of it, it shares `ItemList.vue`.

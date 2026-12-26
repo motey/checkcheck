@@ -57,7 +57,8 @@ const checklistItems = ref<CheckListItemType[]>([]);
 let dragInProgress = false;
 
 // Bumped after every drop, so the list falls back to its source even when the drop
-// changed nothing there (an item dropped inside a group it then lands behind).
+// changed nothing there (an item dropped inside a group it then lands behind, or a
+// cancelled drag).
 const dropCount = ref(0);
 
 const rowsById = computed(() => new Map(props.rows.map((row) => [row.item.id, row])));
@@ -115,17 +116,29 @@ function onPress(event: PointerEvent) {
 function followPointer(event: MouseEvent) {
   wantedLevel.value = gestureLevel(baseLevel, wantedLevel.value, event.clientX - pressX);
 }
+// What ended the drag, seen before the library sees it: it reports a cancelled drag like
+// a drop. The browser sends `drop` for a release anywhere on the page, so only `dragend`
+// is left for Escape or a release outside the window.
+const END_EVENTS = ["drop", "dragend", "pointerup", "pointercancel"] as const;
+let endedBy = "";
+const noteEnd = (event: Event) => {
+  endedBy = event.type;
+};
+
 function startIndentGesture(id: string) {
+  endedBy = "";
   measureGuides(id);
   baseLevel = wantedLevel.value = rowsById.value.get(id)?.level ?? 0;
   draggedId.value = id;
   document.addEventListener("dragover", followPointer, true);
   document.addEventListener("pointermove", followPointer, true);
+  for (const type of END_EVENTS) document.addEventListener(type, noteEnd, true);
 }
 function endIndentGesture() {
   draggedId.value = null;
   document.removeEventListener("dragover", followPointer, true);
   document.removeEventListener("pointermove", followPointer, true);
+  for (const type of END_EVENTS) document.removeEventListener(type, noteEnd, true);
 }
 onBeforeUnmount(endIndentGesture);
 
@@ -243,8 +256,9 @@ const [ItemsView, draggableItems] = useDragAndDrop(checklistItems, {
     sectionDrag.value = false;
     const draggedItem = event.draggedNode.data.value as CheckListItemType;
     const allItems = event.values as CheckListItemType[];
+    const cancelled = endedBy === "dragend" || endedBy === "pointercancel";
     // A copy: resetting the list below would change the order the surface gets.
-    emit("reorder", [...allItems], draggedItem, wantedLevel.value);
+    if (!cancelled) emit("reorder", [...allItems], draggedItem, wantedLevel.value);
     endIndentGesture();
     dropCount.value++;
     void unfold(draggedItem.id);
