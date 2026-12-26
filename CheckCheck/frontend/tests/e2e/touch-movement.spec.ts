@@ -236,12 +236,48 @@ test.describe("touch movement", () => {
       await expect(highlighted.locator("[data-testid=item-text-rendered]")).toHaveText(text);
     };
 
-    await touchDrag(page, rows.nth(1), { dx: 40, beforeDrop: () => showsParent("Bag") });
+    // The lines for the two levels: how strong each one is, in percent.
+    const list = page.locator('[role="dialog"] ul.item-list').first();
+    const lines = () =>
+      list.evaluate((el) =>
+        ["--guide-0", "--guide-1"].map((name) => parseFloat(getComputedStyle(el).getPropertyValue(name)))
+      );
+    const noLines = () => expect.poll(lines).toEqual([0, 0]);
+
+    await touchDrag(page, rows.nth(1), {
+      dx: 40,
+      beforeDrop: async () => {
+        await showsParent("Bag");
+        const [normal, sub] = await lines();
+        expect(normal).toBeGreaterThan(0);
+        expect(sub).toBeGreaterThan(normal!);
+        // The row under the finger is a copy, the lines stay in the list.
+        const copy = page.locator("#dnd-dragged-node-clone");
+        await expect(copy).toHaveCount(1);
+        expect(
+          await copy.evaluate((el) =>
+            [el, ...el.querySelectorAll("*")].filter((e) => getComputedStyle(e).backgroundImage.includes("gradient")).length
+          )
+        ).toBe(0);
+      },
+    });
     await expect(highlighted).toHaveCount(0);
+    await noLines();
     await expect.poll(outline).toBe("Bag -Soap Map");
     // A subitem that is only picked up, and a drag that the browser cancels.
     await touchDrag(page, rows.nth(1), { beforeDrop: () => showsParent("Bag"), end: "pointercancel" });
     await expect(highlighted).toHaveCount(0);
+    await noLines();
+    // First in the list there is only one level.
+    await touchDrag(page, rows.nth(0), {
+      dx: 40,
+      beforeDrop: async () => {
+        const [normal, sub] = await lines();
+        expect(normal).toBeGreaterThan(0);
+        expect(sub).toBe(0);
+      },
+    });
+    await noLines();
     await touchDrag(page, rows.nth(1), { dx: -40, beforeDrop: () => expect(highlighted).toHaveCount(0) });
     await expect.poll(outline).toBe("Bag Soap Map");
 

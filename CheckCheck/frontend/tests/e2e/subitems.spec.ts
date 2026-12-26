@@ -306,6 +306,67 @@ test.describe("subitems", () => {
     await expect.poll(() => highlighted(dialog)).toEqual([]);
   });
 
+  /** The guide lines as painted, for normal items and for subitems: "strong", "faint" or "none". */
+  const guides = (root: Locator) =>
+    root.locator("ul.item-list").first().evaluate((list) =>
+      ["--guide-0", "--guide-1"]
+        .map((name) => parseFloat(getComputedStyle(list).getPropertyValue(name)))
+        .map((alpha) => (alpha === 0 ? "none" : alpha > 40 ? "strong" : "faint"))
+        .join(" ")
+    );
+
+  test("lines show the two levels until the drop", async ({ page }) => {
+    const card = await makeCard(page, "Bag Soap Map -Pegs");
+    const dialog = await openCard(page, card.name);
+    await expect.poll(() => shownOutline(dialog)).toBe("Bag Soap Map -Pegs");
+    expect(await guides(dialog)).toBe("none none");
+
+    await dragSideways(page, row(dialog, "Soap"), 40, undefined, false);
+    await expect.poll(() => guides(dialog)).toBe("faint strong");
+    // Each just before the checkboxes of its level.
+    const gaps = await dialog.locator("ul.item-list").first().evaluate((list) => {
+      const left = list.getBoundingClientRect().left;
+      const lines = getComputedStyle(list).backgroundPositionX.split(",").map(parseFloat);
+      const start = (level: number) =>
+        list.querySelector(`[data-level="${level}"] [role=checkbox]`)!.getBoundingClientRect().left - left;
+      return [start(0) - lines[0]!, start(1) - lines[1]!];
+    });
+    for (const gap of gaps) {
+      expect(gap).toBeGreaterThan(2);
+      expect(gap).toBeLessThan(10);
+    }
+    const { x, y } = (await row(dialog, "Soap").locator(".list-item-drag-handle").boundingBox())!;
+    await page.mouse.move(x - 20, y + 8, { steps: 5 });
+    await expect.poll(() => guides(dialog)).toBe("strong faint");
+    // First in the list there is only one level, whatever the pointer asks for.
+    const bag = (await row(dialog, "Bag").boundingBox())!;
+    await page.mouse.move(x + 60, bag.y + bag.height * 0.2, { steps: 20 });
+    await expect.poll(() => shownOutline(dialog)).toBe("Soap Bag Map -Pegs");
+    await expect.poll(() => guides(dialog)).toBe("strong none");
+    await page.mouse.up();
+    await expect.poll(() => guides(dialog)).toBe("none none");
+
+    // Cancelled, and with a subitem.
+    await dragSideways(page, row(dialog, "Pegs"), 10, undefined, false);
+    await expect.poll(() => guides(dialog)).toBe("faint strong");
+    await page.keyboard.press("Escape");
+    await expect.poll(() => guides(dialog)).toBe("none none");
+    await page.mouse.up();
+  });
+
+  test("no lines while a heading is dragged", async ({ page }) => {
+    const card = await makeCard(page, "Bag Soap");
+    await post(page, `/api/checklist/${card.id}/item`, { kind: "heading", text: "Bath" });
+    const dialog = await openCard(page, card.name);
+    const heading = dialog.locator("[data-testid=heading-row]");
+    await expect(heading).toBeVisible();
+    await dragSideways(page, heading, 40, row(dialog, "Soap"), false);
+    // It is being dragged: it has changed places.
+    await expect(dialog.locator("ul.item-list > li").nth(1)).toContainText("Bath");
+    expect(await guides(dialog)).toBe("none none");
+    await page.mouse.up();
+  });
+
   test("offline changes to a group reach the server afterwards", async ({ page }) => {
     const card = await makeCard(page, "Bag -Soap Tent -Pegs Map");
     const dialog = await openCard(page, card.name);
@@ -344,6 +405,7 @@ test.describe("subitems", () => {
       await expect.poll(() => serverOutline(page, card.id)).toBe("Bag -Soap Map");
       expect(await dragSideways(anon, row(items, "Map"), 40, undefined, false)).toBe("1");
       expect(await highlighted(items)).toEqual(["Bag"]);
+      await expect.poll(() => guides(items)).toBe("faint strong");
       await anon.mouse.up();
       await expect.poll(() => serverOutline(page, card.id)).toBe("Bag -Soap -Map");
       await row(items, "Bag").getByRole("checkbox").click();

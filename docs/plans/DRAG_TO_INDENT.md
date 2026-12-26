@@ -82,7 +82,7 @@ item with subitems, moved away and back, showed the indent but the drop wrote no
 The context line sits in the `<li>` of the first shown subitem. If that row is dragged, the
 line moves along, right above the finger, and is highlighted there.
 
-### 3. Guide lines for the two levels
+### 3. Guide lines for the two levels (done)
 
 While an item is dragged, two thin vertical lines run through the list, one per level.
 The active one is strong, the other one faint. A level that is not possible at the current
@@ -96,6 +96,15 @@ level.
 * The list has padding while rows are folded away (`useDragFold.ts`). Lines through it
   are fine, but look at it.
 * Fade in shortly, not with reduced motion.
+
+Built as `dropLevels()` in `utils/itemTree.ts` and a background on the `<ul>` in
+`ItemList.vue`, switched by `data-guide-0` and `data-guide-1` ("active" or "possible"). The
+strength is a registered custom property (`@property`), because gradients do not animate.
+
+The lines sit 7 px left of the checkboxes, not on them: the line of the subitems then runs
+in the gap between checkbox and text of the normal items instead of through the first
+letter. They leave out the "Add new item" row and the padding from `useDragFold.ts`. Section
+titles and context lines in the list have no such gap, there a line runs behind the text.
 
 ### 4. Short vibration when it snaps
 

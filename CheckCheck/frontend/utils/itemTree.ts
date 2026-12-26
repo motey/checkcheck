@@ -308,6 +308,17 @@ export function dropLevel<T extends TreeItem>(
   return insideGroup && !moved.hasSubitems ? 1 : wanted;
 }
 
+/** The levels an item can get where it is in `shownOrder`. None for a heading, it has no level. */
+export function dropLevels<T extends TreeItem>(
+  nodes: readonly ItemNode<T>[],
+  shownOrder: readonly string[],
+  movedId: string
+): ItemLevel[] {
+  const moved = nodes.find((n) => n.item.id === movedId);
+  if (!moved || isHeading(moved.item)) return [];
+  return ([0, 1] as const).filter((level) => dropLevel(nodes, shownOrder, movedId, level) === level);
+}
+
 /** The item that an item dropped like that belongs to; null if it is a normal item then. */
 export function dropParent<T extends TreeItem>(
   nodes: readonly ItemNode<T>[],

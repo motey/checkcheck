@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildItemTree,
   dropLevel,
+  dropLevels,
   dropParent,
   gestureLevel,
   itemGroup,
@@ -237,6 +238,27 @@ describe("dragging sideways", () => {
     // The item of a is hidden: a keeps its level unless it is dragged out.
     expect(dropAt("X A* -a B", "a", "X", 1, false)).toBe("X A* -a B");
     expect(dropAt("X A* -a B", "a", "X", 0, false)).toBe("X A* a B");
+  });
+});
+
+describe("dropLevels", () => {
+  const levels = (text: string, moved: string, shown: string, checked: boolean | null = null) =>
+    dropLevels(itemRows(card(text), checked), shown.split(" "), moved);
+
+  it("offers only what is possible at the place", () => {
+    expect(levels("A B C", "B", "A B C")).toEqual([0, 1]);
+    expect(levels("A B C", "A", "A B C")).toEqual([0]);
+    expect(levels("A B C", "B", "B A C")).toEqual([0]);
+    expect(levels("A #H B", "B", "A H B")).toEqual([0]);
+    // In the middle of a group, unless it is its own place or the item has subitems.
+    expect(levels("A -a -b B", "B", "A a B b")).toEqual([1]);
+    expect(levels("A -a -b B", "a", "A a b B")).toEqual([0, 1]);
+    expect(levels("A -a -b B -c", "B", "A a B c b")).toEqual([0, 1]);
+  });
+
+  it("offers none for a heading or an unknown item", () => {
+    expect(levels("A #H B", "H", "A H B")).toEqual([]);
+    expect(levels("A B", "X", "A B")).toEqual([]);
   });
 });
 

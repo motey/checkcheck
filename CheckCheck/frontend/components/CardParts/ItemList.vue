@@ -1,5 +1,6 @@
 <template>
-  <ul ref="ItemsView" @pointerdown.capture="pressX = $event.clientX" class="px-0 py-0 sm:px-0 sm:py-0 md:px-0 md:py-0 lg:px-0 lg:py-0">
+  <ul ref="ItemsView" @pointerdown.capture="pressX = $event.clientX" :style="{ '--guide-x': `${guide.x}px`, '--guide-end': `${guide.end}px` }"
+    :data-guide-0="guides[0]" :data-guide-1="guides[1]" class="item-list px-0 py-0 sm:px-0 sm:py-0 md:px-0 md:py-0 lg:px-0 lg:py-0">
     <!-- v-show, not a class: FormKit puts its own classes on the <li>, and a class
          binding would wipe them. -->
     <li v-for="item in draggableItems" :key="item.id" v-show="!foldedRows.has(item.id)" :data-row-id="item.id"
@@ -31,7 +32,7 @@ import { useDragAndDrop } from "@formkit/drag-and-drop/vue";
 import { animations, parents, type DragState } from "@formkit/drag-and-drop";
 import { computed, onBeforeUnmount, provide, ref } from "vue";
 import type { PropType } from "vue";
-import { dropLevel, dropParent, gestureLevel, isHeading, type ItemLevel, type ItemRow } from "@/utils/itemTree";
+import { dropLevel, dropLevels, dropParent, gestureLevel, isHeading, type ItemLevel, type ItemRow } from "@/utils/itemTree";
 
 const props = defineProps({
   // What to show, from itemRows() in utils/itemTree.ts.
@@ -72,6 +73,30 @@ const dropParentId = computed(() =>
     ? null
     : dropParent(props.rows, shownOrder(), draggedId.value, wantedLevel.value)?.id ?? null
 );
+// One line for each level that is possible where the dragged item is now, the resulting
+// one is active.
+const guides = computed<Partial<Record<ItemLevel, "active" | "possible">>>(() => {
+  const id = draggedId.value;
+  if (id === null) return {};
+  const active = levelOf(id);
+  return Object.fromEntries(
+    dropLevels(props.rows, shownOrder(), id).map((level) => [level, level === active ? "active" : "possible"])
+  );
+});
+// Where the checkboxes of normal items start, and the height of the add row, which gets no
+// lines. Keeps its value after the drop, for the lines that fade out.
+const guide = ref({ x: 0, end: 0 });
+function measureGuides(id: string) {
+  const list = ItemsView.value;
+  const row = list?.querySelector(`:scope > [data-row-id="${CSS.escape(id)}"] .checklist-item-row`);
+  const checkbox = row?.querySelector('[role="checkbox"]');
+  if (!list || !row || !checkbox) return; // a heading
+  const indent = parseFloat(getComputedStyle(row).paddingLeft);
+  guide.value = {
+    x: checkbox.getBoundingClientRect().left - list.getBoundingClientRect().left - indent,
+    end: list.querySelector(":scope > .no-drag")?.getBoundingClientRect().height ?? 0,
+  };
+}
 
 // Dragging sideways indents and outdents. The drag and drop library only knows the
 // order, so the pointer is followed here: `dragover` while the browser drags (mouse),
@@ -85,6 +110,7 @@ function followPointer(event: MouseEvent) {
   wantedLevel.value = gestureLevel(baseLevel, wantedLevel.value, event.clientX - pressX);
 }
 function startIndentGesture(id: string) {
+  measureGuides(id);
   baseLevel = wantedLevel.value = rowsById.value.get(id)?.level ?? 0;
   draggedId.value = id;
   document.addEventListener("dragover", followPointer, true);
@@ -213,6 +239,39 @@ const [ItemsView, draggableItems] = useDragAndDrop(checklistItems, {
 </script>
 
 <style scoped>
+/* The lines for the two levels while an item is dragged. A background, because FormKit
+   takes every element in the list for an item. They run in the gap before the checkboxes,
+   which for subitems is also the gap between checkbox and text of the normal items.
+   Gradients do not animate, but registered numbers do. */
+@property --guide-0 {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+@property --guide-1 {
+  syntax: "<percentage>";
+  inherits: false;
+  initial-value: 0%;
+}
+.item-list {
+  --guide-color-0: color-mix(in srgb, currentColor var(--guide-0), transparent);
+  --guide-color-1: color-mix(in srgb, currentColor var(--guide-1), transparent);
+  background-image:
+    linear-gradient(var(--guide-color-0), var(--guide-color-0)),
+    linear-gradient(var(--guide-color-1), var(--guide-color-1));
+  /* Without the padding that useDragFold adds. */
+  background-origin: content-box;
+  background-size: 2px calc(100% - var(--guide-end));
+  background-position:
+    calc(var(--guide-x) - 7px) 0,
+    calc(var(--guide-x) + 1.5rem - 7px) 0; /* 1.5rem: pl-6 of the subitem rows */
+  background-repeat: no-repeat;
+  transition: --guide-0 0.15s ease, --guide-1 0.15s ease;
+}
+.item-list[data-guide-0] { --guide-0: 30%; }
+.item-list[data-guide-1] { --guide-1: 30%; }
+.item-list[data-guide-0="active"] { --guide-0: 70%; }
+.item-list[data-guide-1="active"] { --guide-1: 70%; }
 /* Touch "picked up" cue: the longPress timer adds .list-item-longpress to the
    dragged <li> once the press-and-hold threshold is met, before the synthetic
    drag begins — immediate feedback that the row is now grabbable. Kept subtle
