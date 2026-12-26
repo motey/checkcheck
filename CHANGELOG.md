@@ -5,6 +5,18 @@ on [Keep a Changelog](https://keepachangelog.com/); dates are ISO-8601.
 
 ## [Unreleased]
 
+### Changed
+
+- **Moving a section is easier to follow.** While you drag a heading, the items fold
+  away smoothly and every heading shows how many items it has. After the drop they
+  come back. The heading stays under the pointer.
+
+### Fixed
+
+- On touch screens, dragging a heading or an item with subitems did not fold away the
+  items that move along, and a change from another device could reset the list in the
+  middle of a drag.
+
 ## [1.2.0-beta.1] - 2026-12-26
 
 Labels can be shared, together with all the cards in them. Cards can be divided
