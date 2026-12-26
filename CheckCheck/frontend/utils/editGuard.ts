@@ -22,7 +22,7 @@ export type EditGuardKind = "checklist" | "item";
  * over the incoming server row. The focus registry only ever marks the two text
  * fields (`name`/`text`); the outbox-derived guard (WI-11, finding #2) extends
  * the same vocabulary to the non-text fields a queued op will overwrite —
- * `state.checked`, `position.index`, a card's `labels`, etc. — so a still-
+ * `state.checked`, `position.index`, a card's `labels` or `images`, etc. — so a still-
  * undrained optimistic reorder/check doesn't visibly revert when a delta for a
  * *different* field of the same row lands.
  */
@@ -31,6 +31,7 @@ export type EditGuardField =
   | "text"
   | "color_id"
   | "labels"
+  | "images"
   | "kind"
   | "collapsed"
   | "state.checked"

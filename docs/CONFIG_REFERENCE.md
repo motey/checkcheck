@@ -1716,6 +1716,75 @@ APP_PROVISIONING_DATA_YAML_FILES:
 
 ---
 
+## `IMAGE_STORAGE_DIR`
+
+*Image folder*
+
+Folder for the images users put on cards. Must be writable by the server process and belongs in the backup, together with the database. The Docker image uses `/data/images`. Mount a volume there: without one, images stay switched off, because they would be lost with the container.
+
+| Property | Value |
+|---|---|
+| Type | str |
+| Required | No |
+| Default | `"./card_images"` |
+| Environment variable | `IMAGE_STORAGE_DIR` |
+
+**Examples:**
+
+```yaml
+IMAGE_STORAGE_DIR: /data/images
+```
+
+---
+
+## `IMAGE_MAX_FILE_SIZE_MB`
+
+*Maximum size of an image (MB)*
+
+Larger uploads are refused. The web app scales very large photos down before it uploads them. A reverse proxy in front of the server may have a lower limit of its own.
+
+| Property | Value |
+|---|---|
+| Type | int |
+| Required | No |
+| Default | `20` |
+| Constraints | Ge(ge=1) |
+| Environment variable | `IMAGE_MAX_FILE_SIZE_MB` |
+
+---
+
+## `IMAGE_MAX_PER_CARD`
+
+*Maximum images per card*
+
+How many images one card can have. `0` switches images off.
+
+| Property | Value |
+|---|---|
+| Type | int |
+| Required | No |
+| Default | `10` |
+| Constraints | Ge(ge=0) |
+| Environment variable | `IMAGE_MAX_PER_CARD` |
+
+---
+
+## `IMAGE_QUOTA_PER_USER_MB`
+
+*Image storage per user (MB)*
+
+How much space the images of one user may take. An image counts for the user who uploaded it, also on a card of somebody else. The small previews are not counted. Set to null for no limit.
+
+| Property | Value |
+|---|---|
+| Type | int or null |
+| Required | No |
+| Default | `1024` |
+| Constraints | Ge(ge=0) |
+| Environment variable | `IMAGE_QUOTA_PER_USER_MB` (`null` sets null) |
+
+---
+
 ## `EXPORT_CACHE_DIR`
 
 *Export cache directory*

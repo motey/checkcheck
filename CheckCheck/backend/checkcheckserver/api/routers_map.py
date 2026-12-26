@@ -177,6 +177,14 @@ def mount_fast_api_routers(fastapi_app: FastAPI):
         prefix="/api",
     )
 
+    from checkcheckserver.api.routes.routes_checklist_image import (
+        fast_api_checklist_image_router,
+    )
+
+    fastapi_app.include_router(
+        fast_api_checklist_image_router, tags=["Checklist Images"], prefix="/api"
+    )
+
     from checkcheckserver.api.routes.routes_sync_notification import (
         fast_api_sse_sync_router,
     )

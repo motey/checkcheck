@@ -1,3 +1,5 @@
+import { PREVIEW_CACHE } from "./utils/previewCache";
+
 // https://nuxt.com/docs/api/configuration/nuxt-config
 export default defineNuxtConfig({
   future: {
@@ -48,6 +50,7 @@ export default defineNuxtConfig({
         "lucide:database-backup",
         "lucide:list-end",
         "lucide:download",
+        "lucide:image-off",
         "lucide:server-crash",
       ],
     },
@@ -80,6 +83,20 @@ export default defineNuxtConfig({
     },
   },
   vite: {
+    $client: {
+      build: {
+        rolldownOptions: {
+          output: {
+            // The HEIC converter (utils/imagePrepare.ts) gets a name, so that the service
+            // worker can leave it out. All others are named as Nuxt does by default.
+            chunkFileNames: (chunk) =>
+              chunk.moduleIds.some((id) => id.includes("/heic-to/"))
+                ? "_nuxt/heic-converter.[hash].js"
+                : "_nuxt/[hash].js",
+          },
+        },
+      },
+    },
     server: {
       hmr: {
         protocol: "ws",
@@ -145,6 +162,8 @@ export default defineNuxtConfig({
     },
     workbox: {
       globPatterns: ["**/*.{js,css,html,ico,png,svg,woff,woff2}"],
+      // 3 MB that few people need, see `chunkFileNames`.
+      globIgnores: ["**/heic-converter*"],
       // SPA fallback: offline navigations to client-only routes (/login,
       // /card/:id, /p/:token) resolve to the precached shell.
       navigateFallback: "/",
@@ -154,6 +173,19 @@ export default defineNuxtConfig({
       cleanupOutdatedCaches: true,
       // No runtimeCaching entry for `/api` on purpose: unmatched requests fall
       // through to the network and fail cleanly offline (never served stale).
+      // The one exception: previews of card images, so a card seen before keeps them
+      // offline. An image never changes. Not for public links, those are online only.
+      runtimeCaching: [
+        {
+          urlPattern: /\/api\/checklist\/[^/]+\/image\/[^/]+\/preview\/\d+$/,
+          handler: "CacheFirst",
+          options: {
+            cacheName: PREVIEW_CACHE,
+            cacheableResponse: { statuses: [200] },
+            expiration: { maxEntries: 600, purgeOnQuotaError: true },
+          },
+        },
+      ],
       // System notifications (chunk P2): push/notificationclick/pushsubscriptionchange
       // listeners, imported into this same generated worker rather than
       // registering a second one.

@@ -33,6 +33,9 @@ declare global {
     type CheckListsPageType = CheckapiResponse<"list_checklists_api_checklist_get">
     type CheckListCountsType = components["schemas"]["CheckListCountsPublic"]
     type CheckListCopyRequestType = components["schemas"]["CheckListCopyRequest"]
+    // Images on a card
+    type CardImageType = components["schemas"]["CheckListImageRead"]
+    type ImageStorageUsageType = components["schemas"]["ImageStorageUsage"]
     // CheckListPosition
     type CheckListPositionType = components["schemas"]["CheckListPositionPublicWithoutChecklistID"]
     type CheckListPositionUpdateType = components["schemas"]["CheckListPositionUpdate"]

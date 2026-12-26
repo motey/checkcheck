@@ -43,6 +43,7 @@ from checkcheckserver.model.checklist_position import CheckListPosition
 from checkcheckserver.model.checklist import CheckListApi, CheckListApiWithSubObj
 from checkcheckserver.model.label import Label
 from checkcheckserver.model.checklist_label import CheckListLabel
+from checkcheckserver.model.checklist_image import CheckListImage
 from checkcheckserver.model.checklist_item import CheckListItem
 
 log = get_logger()
@@ -217,7 +218,8 @@ class CheckListCRUD(
 
         "Card-level" means any of: the ``checklist`` row itself (name/color/text),
         the caller's own ``checklist_position`` (pin/archive/index), one of the
-        caller's ``checklist_label`` links, or the caller's own
+        caller's ``checklist_label`` links, an image on the card (also a removed one),
+        or the caller's own
         ``checklist_collaborator`` row (a permission-level change) — all of which
         the client's checklist store renders per card (``my_permission`` included).
         Item changes are handled separately (an item edit does not re-emit its
@@ -251,6 +253,16 @@ class CheckListCRUD(
             )
             .exists()
         )
+        image_changed = (
+            select(CheckListImage.id)
+            .where(
+                and_(
+                    CheckListImage.checklist_id == CheckList.id,
+                    col(CheckListImage.server_seq) > since,
+                )
+            )
+            .exists()
+        )
         query = select(CheckList.id)
         query = self._add_user_has_access_query(query, user_id)
         query = query.where(
@@ -259,6 +271,7 @@ class CheckListCRUD(
                 col(CheckListPosition.server_seq) > since,
                 label_changed,
                 collaborator_changed,
+                image_changed,
             )
         )
         results = await self.session.exec(statement=query)

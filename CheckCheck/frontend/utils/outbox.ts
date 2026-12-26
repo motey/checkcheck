@@ -16,7 +16,7 @@
 // ── Op shape ─────────────────────────────────────────────────────────────────
 
 /** The store an op targets — its per-entity ordering domain. */
-export type OutboxEntityType = "checklist" | "item" | "label";
+export type OutboxEntityType = "checklist" | "item" | "label" | "image";
 
 /**
  * The kind of mutation. Update-like kinds (`update` / `state` / `position`) are
@@ -152,6 +152,12 @@ export function httpStatusOf(err: unknown): number | undefined {
   return typeof status === "number" ? status : undefined;
 }
 
+/** The reason in a refusal (`detail.code`), where the endpoint sends one. */
+export function errorCodeOf(err: unknown): string | undefined {
+  const code = (err as any)?.data?.detail?.code;
+  return typeof code === "string" ? code : undefined;
+}
+
 // ── Coalescing ───────────────────────────────────────────────────────────────
 //
 // Applied at enqueue time over the currently-queued ops (excluding any op that
@@ -193,7 +199,7 @@ function checklistLabelParentId(op: OutboxOpInput): string | null {
 }
 
 /**
- * Whether `op` is a *child* write of the checklist `checklistId` — an item op
+ * Whether `op` is a *child* write of the checklist `checklistId` — an item or image op
  * (its request targets that card via `pathParams.checklist_id`) or a
  * checklist⇄label association op (its composite entity id is
  * `"{checklistId}:{labelId}"`, see `checklistLabelKey`). Used to cascade a
@@ -201,7 +207,7 @@ function checklistLabelParentId(op: OutboxOpInput): string | null {
  * children never reached the server either and must be dropped with it.
  */
 function isChecklistChild(op: OutboxOp, checklistId: string): boolean {
-  if (op.entityType === "item") {
+  if (op.entityType === "item" || op.entityType === "image") {
     return op.request.pathParams?.checklist_id === checklistId;
   }
   if (op.entityType === "label") {
@@ -218,7 +224,7 @@ function isBulkItemsOp(op: Pick<OutboxOp, "kind">): boolean {
 /** The card an op belongs to. For a card copy that is the new card, not the source. */
 function cardIdOf(op: OutboxOp): string | undefined {
   if (op.entityType === "checklist") return op.entityId;
-  if (op.entityType === "item") return op.request.pathParams?.checklist_id;
+  if (op.entityType === "item" || op.entityType === "image") return op.request.pathParams?.checklist_id;
   return checklistLabelParentId(op) ?? undefined;
 }
 
@@ -375,6 +381,38 @@ export function queuedDeleteIds(queue: readonly OutboxOp[], entityType: OutboxEn
   );
 }
 
+// ── Where a queued image is (issue #49) ──────────────────────────────────────
+
+/** Where to read an image the server does not have under its own id yet. */
+export type QueuedImageSource =
+  /** Only here, in utils/photoDb.ts under this id. */
+  | { photoId: string }
+  /** The copy of a card is queued: the image of the source card. */
+  | { checklistId: string; imageId: string };
+
+/** The images on the cards here that the server cannot deliver yet, by image id. */
+export function queuedImageSources(queue: readonly OutboxOp[]): Map<string, QueuedImageSource> {
+  const sources = new Map<string, QueuedImageSource>();
+  for (const op of queue) {
+    if (op.entityType === "image" && op.kind === "create") {
+      sources.set(op.entityId, { photoId: op.entityId });
+    } else if (isCardCopyKind(op.kind)) {
+      const checklistId = op.request.pathParams?.checklist_id;
+      if (!checklistId) continue;
+      for (const [imageId, copyId] of Object.entries(imageIdsOf(op))) {
+        // The source can be queued itself, then the copy is where that one is.
+        sources.set(copyId, sources.get(imageId) ?? { checklistId, imageId });
+      }
+    }
+  }
+  return sources;
+}
+
+/** The ids a card copy gives to the copied images: source id to new id. */
+function imageIdsOf(op: OutboxOp): Record<string, string> {
+  return (op.request.body?.image_ids ?? {}) as Record<string, string>;
+}
+
 // ── Outbox-derived field guard (WI-11, review finding #2) ────────────────────
 //
 // A queued op is an undrained local edit: until it replays, the server row still
@@ -510,6 +548,9 @@ export function outboxFieldGuard(queue: readonly OutboxOp[]): EditGuard {
       // A future bare label-CRUD op has no card to guard, so it is skipped.
       const checklistId = checklistLabelParentId(op);
       if (checklistId) addFields(checklistFields, checklistId, ["labels"]);
+    } else if (op.entityType === "image") {
+      const checklistId = cardIdOf(op);
+      if (checklistId) addFields(checklistFields, checklistId, ["images"]);
     }
   }
 
@@ -556,7 +597,8 @@ export function opOwnWrites(op: OutboxOpInput): OwnWrite[] {
     const checklistId = checklistLabelParentId(op);
     return checklistId ? [{ kind: "checklist", id: checklistId, field: "labels", value: ANY_OWN_VALUE }] : [];
   }
-  if (op.kind === "delete") return [];
+  // The delta merge never reports a conflict for images.
+  if (op.entityType === "image" || op.kind === "delete") return [];
   if (isBulkItemsOp(op)) return bulkItemWrites(op);
   const prefix = op.kind === "state" ? "state." : op.kind === "position" ? "position." : "";
   const writes: OwnWrite[] = [];
@@ -576,7 +618,7 @@ export function opOwnWrites(op: OutboxOpInput): OwnWrite[] {
 
 /**
  * The checklist ids with any pending (undrained) op — the card itself, any of
- * its items, or a label association. Drives the per-card "changes not yet
+ * its items or images, or a label association. Drives the per-card "changes not yet
  * synced" indicator (WI-11, feeds WI-14). An item op names its card via
  * `pathParams.checklist_id`; a label pair-op via the `"{checklistId}:"` prefix.
  */
@@ -588,7 +630,7 @@ export function pendingChecklistIds(queue: readonly OutboxOp[]): Set<string> {
       // A move also changes its source card (the moved items leave it).
       const source = op.request.pathParams?.checklist_id;
       if (op.kind === "move_checked" && source) ids.add(source);
-    } else if (op.entityType === "item") {
+    } else if (op.entityType === "item" || op.entityType === "image") {
       const clId = op.request.pathParams?.checklist_id;
       if (clId) ids.add(clId);
     } else if (op.entityType === "label") {
@@ -609,6 +651,7 @@ export function pendingChecklistIds(queue: readonly OutboxOp[]): Set<string> {
  *   `/checklist/{id}/item...` route 404s regardless, so drop it. If the card is
  *   there: a create re-makes the item; an edit/delete additionally needs the item
  *   itself (in `knownIds`, or re-created by a queued item create).
+ * - An **image op** follows the same rule as an item op.
  * - A **label association** needs its card to exist (its `.../label/...` 404s
  *   otherwise).
  * - A **checklist edit/delete** needs the card itself.
@@ -634,7 +677,7 @@ export function partitionResync(
     ) {
       queuedCreates.add(op.entityId);
       const itemIds = (op.request.body?.item_ids ?? {}) as Record<string, string>;
-      for (const id of Object.values(itemIds)) queuedCreates.add(id);
+      for (const id of [...Object.values(itemIds), ...Object.values(imageIdsOf(op))]) queuedCreates.add(id);
     }
   }
 
@@ -648,7 +691,7 @@ export function partitionResync(
       if (parent !== null) return existsAfterResync(parent);
       return op.kind === "create" || existsAfterResync(op.entityId);
     }
-    if (op.entityType === "item") {
+    if (op.entityType === "item" || op.entityType === "image") {
       // The parent card must survive, or the item route 404s no matter what.
       if (!existsAfterResync(op.request.pathParams?.checklist_id)) return false;
       return op.kind === "create" || existsAfterResync(op.entityId);
@@ -687,7 +730,9 @@ export interface OutboxStore {
 
 export type OutboxEvent =
   /** A terminal error (403/404/409/410/…) dropped an op — WI-11 surfaces this. */
-  | { type: "op-dropped"; op: OutboxOp; status: number | undefined }
+  | { type: "op-dropped"; op: OutboxOp; status: number | undefined; code?: string }
+  /** An op left the queue without a request: cancelled by a delete, or after a resync. */
+  | { type: "op-discarded"; op: OutboxOp }
   /** The server ran an op. */
   | { type: "op-done"; op: OutboxOp }
   /**
@@ -818,6 +863,8 @@ export class OutboxEngine {
     const locked = this.inflightSeq != null ? new Set([this.inflightSeq]) : new Set<number>();
     const before = this.ops;
     this.ops = coalesce(before, op, locked);
+    // Not only after storing it: what the store action changed is rendered before that.
+    this.deps.onChange?.(this.ops.length);
     await this.persistDiff(before, this.ops);
     this.kick();
     return op;
@@ -837,6 +884,7 @@ export class OutboxEngine {
       this.ops = kept;
       for (const op of dropped) await this.deps.store.remove(op.opId);
       this.deps.onChange?.(this.ops.length);
+      for (const op of dropped) this.deps.emit?.({ type: "op-discarded", op });
       this.kick();
     }
     return dropped;
@@ -910,7 +958,9 @@ export class OutboxEngine {
     const afterIds = new Set(after.map((o) => o.opId));
     const beforeById = new Map(before.map((o) => [o.opId, o]));
     for (const o of before) {
-      if (!afterIds.has(o.opId)) await this.deps.store.remove(o.opId);
+      if (afterIds.has(o.opId)) continue;
+      await this.deps.store.remove(o.opId);
+      this.deps.emit?.({ type: "op-discarded", op: o });
     }
     for (const o of after) {
       // Reference inequality catches both a brand-new op and a coalesce-merged
@@ -960,7 +1010,7 @@ export class OutboxEngine {
         this.inflightSeq = null;
         await this.deps.store.remove(op.opId);
         this.deps.onChange?.(this.ops.length);
-        this.deps.emit?.({ type: "op-dropped", op, status });
+        this.deps.emit?.({ type: "op-dropped", op, status, code: errorCodeOf(err) });
         continue;
       }
 

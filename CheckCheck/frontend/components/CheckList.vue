@@ -14,7 +14,27 @@
         : 'border border-default rounded-xl',
     ]"
     class="checklist group/card relative list-drag-handle textareas-inherit-color flex flex-col gap-1 transition-shadow"
+    v-on="dropHandlers"
   >
+    <div
+      v-if="dropActive"
+      data-testid="image-drop-hint"
+      class="pointer-events-none absolute inset-0 z-20 flex items-center justify-center gap-2 rounded-[inherit] border-2 border-dashed border-primary bg-default/80 font-medium text-default"
+    >
+      <UIcon name="i-lucide-image-plus" class="size-5" />
+      Add to this card
+    </div>
+
+    <!-- One image: a cover over the full width of the card, so it leaves the padding. In
+         the open card it is inside the scrolling part instead, see below. -->
+    <CardPartsImageArea
+      v-if="previewModeActive"
+      place="top"
+      :images="images"
+      :access="imageAccess"
+      class="-mx-3 -mt-3 mb-1 w-auto! rounded-t-[calc(var(--radius-xl)-1px)] sm:-mx-4 sm:-mt-4 sm:mb-2"
+      @open="(id: string) => (openImageId = id)"
+    />
 
     <!-- Full-screen editor on phones (mobile editor M2): a header bar with the
          caller's close control on the left (slot) and pin plus sync state on
@@ -31,7 +51,7 @@
     <template v-else>
       <!-- In the editor the modal renders its own close button at top-right, so
            shift the pin left of it; on board previews there is no close button. -->
-      <CheckListFooterButtonPin :checkListId="checkListId" :scrollIntoViewOnPin="previewModeActive" :class="['absolute top-2 z-10', editModeActive ? 'right-10' : 'right-2']" />
+      <CheckListFooterButtonPin :checkListId="checkListId" :scrollIntoViewOnPin="previewModeActive" :class="['absolute top-2 z-10', editModeActive ? 'right-10' : 'right-2', previewModeActive && images.length === 1 ? 'bg-elevated/80 backdrop-blur-sm rounded-full' : '']" />
       <!-- Offline-write indicator (WI-11): lights up while this card has queued ops. -->
       <CheckListSyncIndicator :checkListId="checkListId" />
     </template>
@@ -58,6 +78,16 @@
          footer below stay pinned within the modal viewport. In preview/board
          mode it uses display:contents and behaves as if it weren't here. -->
     <div :class="editModeActive ? 'flex-1 min-h-0 overflow-y-auto overscroll-contain -mx-1 px-1' : 'contents'">
+      <div v-if="editModeActive && images.length === 1" class="group/tile relative mb-2">
+        <CardPartsImageArea
+          place="top"
+          :images="images"
+          :access="imageAccess"
+          class="max-h-[calc(var(--vv-height,100dvh)*0.4)] rounded-lg"
+          @open="(id: string) => (openImageId = id)"
+        />
+        <CardPartsImageRemoveButton v-if="canEdit" @click.stop="askRemoveImage(images[0]!.id)" />
+      </div>
       <!-- Board preview: rendered Markdown, read-only, line-clamped. A note-only
            card has nothing else to show, so it gets the long clamp. -->
       <div
@@ -77,6 +107,29 @@
         @focus="onFieldFocus('text')"
         @blur="onFieldBlur('text')"
       />
+      <CardPartsImageGrid
+        v-if="editModeActive && images.length > 1"
+        :key="String(canEdit)"
+        :images="images"
+        :access="imageAccess"
+        :can-edit="canEdit"
+        class="mt-2"
+        @open="(id: string) => (openImageId = id)"
+        @remove="askRemoveImage"
+        @move="(id: string, to: number) => checkListsStore.moveImage(checkListId, id, to)"
+      />
+      <CardPartsImageArea
+        v-else-if="!editModeActive"
+        place="bottom"
+        :images="images"
+        :access="imageAccess"
+        class="mt-2"
+        @open="(id: string) => (openImageId = id)"
+      />
+      <p v-if="addingCount" data-testid="images-adding" class="mt-2 flex flex-none items-center gap-2 text-sm opacity-80">
+        <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" />
+        Adding {{ addingCount === 1 ? "image" : `${addingCount} images` }}&hellip;
+      </p>
       <!-- No empty item block on a card without items. The open card keeps it
            for an editor, whose "Add new item" row is how the first item gets in. -->
       <div v-if="!noteOnly || (editModeActive && canEdit)" class="checklist-items-collection mt-1">
@@ -135,19 +188,31 @@
         <CheckListFooterToolbar :checkListId="checkListId" />
       </div>
     </div>
+
+    <CardPartsImageViewer
+      v-if="openImageId"
+      v-model:image-id="openImageId"
+      :images="images"
+      :access="imageAccess"
+      :can-edit="canEdit"
+      @delete="(id: string) => checkListsStore.removeImage(checkListId, id)"
+    />
+    <CardPartsImageDeleteConfirm v-if="editModeActive" v-model:open="confirmingRemove" @confirm="removeImage" />
   </div>
 </template>
 
 <script setup lang="ts">
 const runtimeConfig = useRuntimeConfig();
 const appConfig = useAppConfig();
-import { useMediaQuery } from "@vueuse/core";
+import { useEventListener, useMediaQuery } from "@vueuse/core";
 import { useCheckListsStore } from "@/stores/checklist";
 import { useCheckListsItemStore } from "@/stores/checklist_item";
 import { highlightText } from "@/utils/highlight";
 import { renderMarkdown } from "@/utils/markdown";
 import { isNoteOnlyCard, previewNotesClampClass } from "@/utils/cardLayout";
 import { isLocalFirstEnabled } from "@/utils/localFirst";
+import { pastedImages } from "@/utils/imageTransfer";
+import { useAddImages } from "@/composables/useAddImages";
 import { useOutbox } from "@/composables/useOutbox";
 import { markEditing, clearEditing } from "@/utils/editGuard";
 import { useCreateCheckList } from "~/composables/useCreateCheckList";
@@ -213,6 +278,31 @@ const noteOnly = computed(() => isNoteOnlyCard(itemCount.value));
 // Editing the card name/notes requires edit access (P0.1 / usePermissions).
 const { can } = usePermissions();
 const canEdit = computed(() => can(checkList.value, "edit"));
+
+const images = computed(() => checkList.value?.images ?? []);
+const imageAccess = computed(() => ({ checklistId: props.checkListId }));
+const openImageId = ref<string | null>(null);
+
+const imageToRemove = ref<string | null>(null);
+const confirmingRemove = ref(false);
+function askRemoveImage(id: string): void {
+  imageToRemove.value = id;
+  confirmingRemove.value = true;
+}
+function removeImage(): void {
+  if (imageToRemove.value) void checkListsStore.removeImage(props.checkListId, imageToRemove.value);
+}
+
+const { addingCount, addFiles, dropActive, dropHandlers } = useAddImages(() => props.checkListId);
+if (props.editModeActive) {
+  // On the document: a paste also counts when no field of the card has the focus.
+  useEventListener(document, "paste", (event: ClipboardEvent) => {
+    const files = pastedImages(event.clipboardData);
+    if (!files.length || event.defaultPrevented || openImageId.value) return;
+    event.preventDefault();
+    void addFiles(files);
+  });
+}
 
 // When a card has no color theme, we return undefined and let the default
 // theme classes (bg-elevated / border-default / inherited text) take over —

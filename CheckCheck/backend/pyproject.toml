@@ -63,6 +63,8 @@ dependencies = [
     # plan): RFC 8291 payload encryption and RFC 8292 VAPID JWT signing. Synchronous
     # (built on requests), so the transport calls it through asyncio.to_thread.
     "pywebpush>=2.0.0",
+    # Card images: checks, metadata removal and previews (checkcheckserver/images).
+    "pillow",
 ]
 dynamic = ["version"]
 version = "0.1.0"

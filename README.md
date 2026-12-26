@@ -45,6 +45,9 @@ See more in the [screenshot gallery](docs/screenshots.md).
   item. All of them also work offline.
 - **Markdown notes**. Card notes support Markdown, and a card can hold just a
   note. Notes can be copied to the clipboard as formatted text or as Markdown.
+- **Images.** Put photos on a card: from the camera or gallery on a phone, or by file
+  dialog, drag and drop or paste on a computer. One image becomes the cover of the card,
+  several a gallery. This works offline too, the upload follows later.
 - **Labels.** Organise cards with labels. A label can be shared, and all cards in it
   with it.
 - **Sharing.** Share single cards or whole labels with people or groups. View, check
@@ -94,6 +97,8 @@ services:
       ADMIN_USER_PW: "pick-a-strong-password"
       SQL_DATABASE_URL: "postgresql+asyncpg://checkcheck:secret@db:5432/checkcheck"
       SERVER_PUBLIC_URL: "http://localhost:8181"   # plain-HTTP localhost; see below
+    volumes:
+      - checkcheck-images:/data/images
 
   db:
     image: postgres:16
@@ -107,11 +112,15 @@ services:
 
 volumes:
   checkcheck-db:
+  checkcheck-images:
 ```
 
 Fill in the two secrets (`openssl rand -hex 32` gives you one each), run
 `docker compose up -d`, then open <http://localhost:8181> and log in as `admin`
 with the password you set.
+
+The `checkcheck-images` volume holds the images users put on cards. Without a volume at
+`/data/images` the app runs, but images stay switched off.
 
 `SERVER_PUBLIC_URL` is the external URL users reach the app on. Here it is
 plain-HTTP localhost, which makes the session cookie non-Secure automatically so
@@ -208,3 +217,7 @@ Maybe some day...
 ## License
 
 MIT, see [LICENSE](LICENSE).
+
+The web app contains [heic-to](https://github.com/hoppergee/heic-to), which is based on
+libheif and licensed under the LGPL-3.0. It converts HEIC photos in browsers that cannot
+read them. It is a file of its own (`heic-converter.*.js`), loaded only when needed.

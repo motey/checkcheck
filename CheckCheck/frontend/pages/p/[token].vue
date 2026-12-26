@@ -72,6 +72,13 @@
           :style="cardStyle"
         >
           <template #header>
+            <CardPartsImageArea
+              place="top"
+              :images="images"
+              :access="imageAccess"
+              class="mb-3 max-h-[60dvh] rounded-lg"
+              @open="(id: string) => (openImageId = id)"
+            />
             <!-- An edit link may rename the card, so the title is the same textarea
                  the open card uses. A view/check link gets a plain heading rather
                  than a disabled field: nothing here is theirs to type in. -->
@@ -98,6 +105,20 @@
               class="mt-1"
               @focus="textFocused = true"
               @blur="textFocused = false"
+            />
+            <!-- Read only, also on a link that may edit the rest. -->
+            <CardPartsImageArea
+              place="bottom"
+              :images="images"
+              :access="imageAccess"
+              class="mt-3"
+              @open="(id: string) => (openImageId = id)"
+            />
+            <CardPartsImageViewer
+              v-if="openImageId"
+              v-model:image-id="openImageId"
+              :images="images"
+              :access="imageAccess"
             />
           </template>
 
@@ -258,8 +279,12 @@ const {
   deleteItem,
   reorderItems,
   join,
+  imageAccess,
   disconnectSync,
 } = usePublicCard(token.value);
+
+const images = computed(() => card.value?.images ?? []);
+const openImageId = ref<string | null>(null);
 
 const passphrase = ref("");
 

@@ -287,6 +287,8 @@ function preserveChecklistFields(
     merged.labels = existing.labels;
     merged.private_label_ids = existing.private_label_ids;
   });
+  // Never a conflict: images added on two devices all end up on the card.
+  keep("images", false, () => (merged.images = existing.images));
   if (merged.position && existing.position) {
     keep(
       "position.index",

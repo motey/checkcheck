@@ -191,8 +191,26 @@ that:
   explicitly with `?localFirst=1`. Use this to isolate whether a user's problem
   is in the offline layer.
 
+## Images on cards
+
+Images are available as soon as the image folder is on a volume (see
+[deployment.md](deployment.md#images)). Things to know when supporting users:
+
+- **"I have no button for images."** Either the volume is missing (the log says so at
+  startup), `IMAGE_MAX_PER_CARD` is `0`, or the user may not edit that card.
+- **An image counts for the user who added it**, also on a card of somebody else. If a
+  user copies a card, its images count for them too, but every file counts only once per
+  user. Users see their usage under "Image storage" in the avatar menu
+  (`/settings/images`).
+- **Deleting an image or its card frees the storage of the user at once.** The file
+  itself goes about an hour later.
+- **Images are read only on public links**, also on links with the level `edit`.
+- **Location and camera data are removed** from every image during the upload.
+- **Files without an entry in the database are never deleted**, only named in the log.
+  This protects the photos if the server is started with the wrong database.
+
 ## Backups and restores
 
-Back up the database regularly. Note that restoring a backup is not neutral for
+Back up the database and the image folder regularly. Note that restoring a backup is not neutral for
 connected clients: it can drop writes they had queued offline. The details and
 the safe procedure are in [deployment.md](deployment.md#backups).

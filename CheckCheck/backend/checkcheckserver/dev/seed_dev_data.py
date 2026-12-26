@@ -5,7 +5,7 @@ eyeball the UI against realistic content: long and short lists, every colour,
 every settings combination, items that are one word / a paragraph / multi-line /
 Markdown / emoji, lists shared out to other users, lists received from other
 users (including still-pending invites), a living group share, a shared label with
-cards of two users, and public links.
+cards of two users, public links, and cards with images.
 
 The main target account is the OIDC mock user ``admin`` — everything owned by
 "me" is owned by that account, and the shares/invites are wired so they show up
@@ -295,6 +295,17 @@ def _foreign_specs(rng: random.Random, category: str, count: int, max_items: int
     return specs
 
 
+# Cards with images: title, note, items, sizes of the images. Fixed, so they take nothing
+# from the random numbers and the rest of the board stays as it is.
+IMAGE_CARDS = [
+    ("Hiking weekend", "Meet at the station at 8:15.",
+     ["Rain jacket", "Water bottles", "Map", "Snacks"], [(1600, 900)]),
+    ("Places to visit", "Ideas for the summer, sorted by distance.",
+     ["Book the ferry", "Ask Sam about the cabin"],
+     [(1200, 900), (900, 1200), (1600, 900), (1200, 800), (1000, 1000), (1200, 900)]),
+]
+
+
 # ── DB writing ───────────────────────────────────────────────────────────────
 class Seeder:
     def __init__(self, session, seed: int, args) -> None:
@@ -480,6 +491,40 @@ class Seeder:
             async with label_access_change(self.session, checklist_ids=[cl_id]):
                 self.session.add(CheckListLabel(checklist_id=cl_id, label_id=label_id, user_id=owner.id))
 
+    async def create_image_cards(self, owner_id: uuid.UUID, position: List[float]) -> int:
+        """Returns how many cards. None if images are switched off."""
+        from checkcheckserver.dev._seed_images import landscape
+        from checkcheckserver.images import storage
+        from checkcheckserver.images.processing import process_image
+        from checkcheckserver.model.checklist_image import CheckListImage
+
+        if not storage.images_enabled():
+            return 0
+        number = 0
+        for idx, (name, text, items, sizes) in enumerate(IMAGE_CARDS):
+            cl_id = await self._write_checklist(ListSpec(
+                category="images", idx=idx, name=name, text=text, color_id=None,
+                checked_items_seperated=True, checked_items_collapsed=False,
+                suggest_existing_items=True, pinned=False, archived=False,
+                items=[ItemSpec(text=item, checked=False) for item in items],
+            ), owner_id, self._next_position_index(position))
+            for i, (width, height) in enumerate(sizes):
+                image = process_image(landscape(number, width, height))
+                number += 1
+                self.session.add(CheckListImage(
+                    id=det_uuid(self.seed, "images", idx, "image", i),
+                    checklist_id=cl_id,
+                    uploader_id=owner_id,
+                    storage_key=storage.save(image),
+                    mime_type=image.mime_type,
+                    size=len(image.original),
+                    width=image.width,
+                    height=image.height,
+                    index=float(i),
+                ))
+            await self._commit()
+        return len(IMAGE_CARDS)
+
     # -- idempotency --
     def _all_checklist_ids(self, profile: Profile) -> List[uuid.UUID]:
         """Every checklist id this (seed, profile) would produce — used by --wipe.
@@ -497,6 +542,8 @@ class Seeder:
             ids.append(det_uuid(self.seed, "group_share", i))
         for i in range(2):
             ids.append(det_uuid(self.seed, "shared_label", i))
+        for i in range(len(IMAGE_CARDS)):
+            ids.append(det_uuid(self.seed, "images", i))
         # public links reuse owned lists — no new checklists.
         return ids
 
@@ -539,6 +586,8 @@ class Seeder:
                 for model in (LabelShare, LabelGroupShare):
                     await self.session.exec(delete(model).where(col(model.label_id) == label_id))
 
+        await self._wipe_images(cl_ids)
+
         # item children keyed by item id -> gather item ids first
         item_ids_res = await self.session.exec(
             select(CheckListItem.id).where(col(CheckListItem.checklist_id).in_(cl_ids))
@@ -555,6 +604,18 @@ class Seeder:
         await self.session.exec(delete(CheckListLabel).where(col(CheckListLabel.label_id).in_(label_ids)))
         await self.session.exec(delete(Label).where(col(Label.id).in_(label_ids)))
         await self._commit()
+
+    async def _wipe_images(self, cl_ids: Sequence[uuid.UUID]) -> None:
+        from checkcheckserver.images import storage
+        from checkcheckserver.model.checklist_image import CheckListImage
+
+        of_seed = col(CheckListImage.checklist_id).in_(cl_ids)
+        keys = set((await self.session.exec(select(CheckListImage.storage_key).where(of_seed))).all())
+        await self.session.exec(delete(CheckListImage).where(of_seed))
+        # A copy of a seeded card uses the same files.
+        still_used = select(CheckListImage.storage_key).where(col(CheckListImage.storage_key).in_(keys))
+        for key in keys - set((await self.session.exec(still_used)).all()):
+            storage.delete(key)
 
     # -- orchestration --
     async def run(self, profile: Profile) -> None:
@@ -673,6 +734,10 @@ class Seeder:
             admin, member, self._next_position_index(admin_pos), fpos(member.id)
         )
         log.info("[seed] created a label shared with user1, with a card of each")
+
+        # 7. Cards with images ---------------------------------------------------
+        n_images = await self.create_image_cards(admin.id, admin_pos)
+        log.info(f"[seed] created {n_images} cards with images")
 
 
 # ── Entry point ──────────────────────────────────────────────────────────────

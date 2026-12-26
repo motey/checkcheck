@@ -45,7 +45,7 @@ fast_api_checklist_copy_router: APIRouter = APIRouter()
     response_model=CheckListApiWithSubObj,
     description=(
         "Create a copy of a checklist owned by the caller: the name gets a "
-        f"'{DUPLICATE_NAME_SUFFIX}' suffix, the note, color, view settings and the "
+        f"'{DUPLICATE_NAME_SUFFIX}' suffix, the note, images, color, view settings and the "
         "caller's own labels are copied, and so are all items, in the same order "
         "and all unchecked. Shares, public links and reminders are not copied. "
         "Requires 'view' on the source. Idempotent when the body carries a client "
@@ -104,7 +104,7 @@ async def duplicate_checklist(
     description=(
         "Move every currently checked item of a checklist into a new checklist "
         "owned by the caller. The new card's name gets a "
-        f"'{MOVE_CHECKED_NAME_SUFFIX}' suffix and it gets the note, color, view "
+        f"'{MOVE_CHECKED_NAME_SUFFIX}' suffix and it gets the note, images, color, view "
         "settings and the caller's own labels of the source; the items keep their "
         "order and checked state and are removed (tombstoned) from the source. A "
         "subitem that is separated from its item by the move becomes a normal item. "

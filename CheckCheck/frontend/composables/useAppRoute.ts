@@ -22,7 +22,7 @@ import type { LocationQuery } from "vue-router";
  * the different pieces of state stay independent and composable. Components
  * should go through this composable instead of poking at the router directly.
  */
-export type SettingsPane = "notifications" | "api-keys";
+export type SettingsPane = "notifications" | "api-keys" | "images";
 
 /**
  * The panes `/settings/:pane` opens. Anything else in that slot opens nothing.
@@ -37,7 +37,7 @@ export type SettingsPane = "notifications" | "api-keys";
  * `:pane` in the path, "/" and "/settings/notifications" differ by their params
  * and the navigation goes through.
  */
-const SETTINGS_PANES = ["notifications", "api-keys"] as const;
+const SETTINGS_PANES = ["notifications", "api-keys", "images"] as const;
 
 export function useAppRoute() {
   const route = useRoute();

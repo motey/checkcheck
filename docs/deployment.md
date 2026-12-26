@@ -17,10 +17,13 @@ settings see [configuration.md](configuration.md).
 
 ## Data that must persist
 
-Two things hold state you do not want to lose:
+Three things hold state you do not want to lose:
 
 - The PostgreSQL database (see [the database section](#database)). Back its
   volume up.
+- `/data/images` holds the images users put on cards. Mount a volume or a host
+  folder there and back it up together with the database (see
+  [Images](#images) and [Backups](#backups)).
 - `/config/config.yml` is the optional config file. Mount it read-only if you
   use one; env vars work just as well.
 
@@ -47,6 +50,8 @@ services:
       ADMIN_USER_PW: "pick-a-strong-password"
       SERVER_PUBLIC_URL: "https://checklists.example.com"
       SQL_DATABASE_URL: "postgresql+asyncpg://checkcheck:secret@db:5432/checkcheck"
+    volumes:
+      - checkcheck-images:/data/images
 
   db:
     image: postgres:16
@@ -60,6 +65,7 @@ services:
 
 volumes:
   checkcheck-db:
+  checkcheck-images:
 ```
 
 Generate each secret once with `openssl rand -hex 32`. The schema is created and
@@ -77,6 +83,30 @@ The image also has a bundled SQLite fallback so it can boot with zero setup, but
 that is meant for local development only, is single-process, and is on track to
 be removed. Do not run a real instance on it. The developer setup covers it in
 [CheckCheck/backend/README.md](../CheckCheck/backend/README.md).
+
+## Images
+
+Users can put images on their cards once `/data/images` (or `/data`) is a mounted
+volume. Without one, images stay switched off: the buttons are hidden, and the log
+names the missing volume line at startup. This way nobody loses photos that were
+only stored inside the container.
+
+If you mount a host folder, the server process in the container must be able to
+write to it. Outside Docker, `IMAGE_STORAGE_DIR` sets the folder.
+
+Three settings limit what users can store:
+
+| Setting | Default | |
+|---|---|---|
+| `IMAGE_MAX_FILE_SIZE_MB` | `20` | Size of one image. The web app scales very large photos down first. |
+| `IMAGE_MAX_PER_CARD` | `10` | Images per card. `0` switches images off. |
+| `IMAGE_QUOTA_PER_USER_MB` | `1024` | Storage per user. `null` removes the limit. |
+
+**A reverse proxy often has a limit of its own.** It must allow uploads of
+`IMAGE_MAX_FILE_SIZE_MB`. nginx allows only 1 MB by default, so set for example
+`client_max_body_size 25m;`. Traefik and Caddy have no limit by default. If the proxy
+refuses an upload, the app says that the file is too large for a proxy in front of the
+server.
 
 ## Reverse proxy and real-time sync
 
@@ -105,7 +135,10 @@ container is ever reachable directly (not only through the proxy), narrow
 
 ## Backups
 
-Back up the database on a schedule (`pg_dump`, or snapshot the volume).
+Back up the database on a schedule (`pg_dump`, or snapshot the volume), and the
+image folder with it. Copy the images after the database dump: files of deleted
+images stay for about an hour, so the copy then has every file the dump refers to.
+When you restore, restore both. An image whose file is missing shows a placeholder.
 
 **Restoring a backup is not a neutral operation.** Clients track how far they
 have synced with a monotonic counter. A restored database has that counter

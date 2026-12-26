@@ -40,6 +40,23 @@ support Markdown, with a formatting help link right there when you need it.
 </tr>
 </table>
 
+## Images on cards
+
+Put photos on a card: take one with your phone, choose some from the gallery, drop files
+on the card or paste an image. One image becomes the cover, several a gallery. Drag them
+to sort, or click one to see it in full size.
+
+<table>
+<tr>
+<td width="50%"><a href="screenshots/DesktopLightImages.png"><img src="screenshots/DesktopLightImages.png" alt="A card with a gallery of six images, open in the editor"></a></td>
+<td width="50%"><a href="screenshots/mobileDarkImages.png"><img src="screenshots/mobileDarkImages.png" alt="A card with a cover image, open on a phone in the dark theme"></a></td>
+</tr>
+<tr>
+<td align="center"><b>Several images on the desktop</b></td>
+<td align="center"><b>One image on a phone</b></td>
+</tr>
+</table>
+
 ## Working through items
 
 The card menu keeps the list tidy as you go. **Separate checked items** moves

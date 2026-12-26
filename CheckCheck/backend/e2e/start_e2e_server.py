@@ -29,6 +29,7 @@ from __future__ import annotations
 import json
 import multiprocessing
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -39,6 +40,8 @@ sys.path.insert(0, str(_BACKEND_DIR))
 import requests  # noqa: E402  (must follow sys.path fixup)
 
 E2E_DB = Path(__file__).parent / "e2e_test.sqlite"
+# Recreated on every run, like the database.
+E2E_IMAGES = Path(__file__).parent / "card_images"
 PROVISIONING = Path(__file__).parent / "provisioning_data" / "test_users.yaml"
 PORT = 8182
 # Absolute path so it works regardless of the process working directory.
@@ -70,6 +73,8 @@ def _configure_env() -> None:
     os.environ["AUTH_BASIC_USER_DB_REGISTER_ENABLED"] = "false"
     os.environ["AUTH_ACCESS_TOKEN_EXPIRES_MINUTES"] = "1000"
     os.environ["LOG_LEVEL"] = "WARNING"
+    shutil.rmtree(E2E_IMAGES, ignore_errors=True)
+    os.environ["IMAGE_STORAGE_DIR"] = str(E2E_IMAGES)
     os.environ["APP_PROVISIONING_DATA_YAML_FILES"] = json.dumps([str(PROVISIONING)])
     # Notification settings (chunk E5) only show their email half on an instance
     # that can send mail, so this one can: the `null` transport accepts every
@@ -188,10 +193,12 @@ def _server_target() -> None:
     start()
 
 
-def _wait_for_ready(timeout: int = 60) -> None:
+def _wait_for_ready(server: multiprocessing.Process, timeout: int = 60) -> None:
     url = f"http://localhost:{PORT}/api/health"
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
+        if not server.is_alive():
+            raise RuntimeError("E2E backend exited during startup, see the error above")
         try:
             r = requests.get(url, timeout=2)
             if r.status_code == 200 and r.json().get("healthy"):
@@ -216,7 +223,7 @@ if __name__ == "__main__":
     proc.start()
 
     try:
-        _wait_for_ready()
+        _wait_for_ready(proc)
     except Exception as exc:
         proc.terminate()
         proc.join(5)

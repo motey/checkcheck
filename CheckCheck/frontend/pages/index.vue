@@ -33,6 +33,8 @@ import { useNotificationDeepLink } from "~/composables/useNotificationDeepLink";
 import { useCheckListsStore } from "@/stores/checklist";
 import { useUserStore } from "@/stores/user";
 import { usePublicConfigStore } from "@/stores/publicConfig";
+import { useEventListener } from "@vueuse/core";
+import { carriesFiles } from "@/utils/imageTransfer";
 import { isLocalFirstEnabled } from "@/utils/localFirst";
 import { runBackgroundSync, reconcileAccount } from "@/utils/localSnapshot";
 import { syncTimezoneWithDevice } from "@/utils/timezoneSync";
@@ -53,6 +55,14 @@ definePageMeta({
   // pages. Real pages would re-run the local-first boot, reconnect SSE and
   // re-fire the time zone sync every time somebody glances at their settings.
   key: () => "board",
+});
+
+// A file dropped next to a card would replace the app with the file. The cards take their
+// files themselves (composables/useAddImages.ts), those events do not get here.
+useEventListener(window, ["dragover", "drop"], (event: DragEvent) => {
+  if (!carriesFiles(event.dataTransfer)) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "none";
 });
 
 const sidebarCollapsed = ref(false);

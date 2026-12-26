@@ -1,19 +1,26 @@
 import { createSharedComposable } from "@vueuse/core";
-import { ref } from "vue";
+import { ref, shallowRef } from "vue";
 import {
   OutboxEngine,
+  errorCodeOf,
+  httpStatusOf,
   opOwnWrites,
   outboxFieldGuard,
   pendingChecklistIds,
   queuedCreateIds,
   queuedDeleteIds,
+  queuedImageSources,
   type OutboxEntityType,
   type OutboxEvent,
   type OutboxOp,
   type OutboxOpInput,
+  type QueuedImageSource,
 } from "@/utils/outbox";
+import { ImageProblem } from "@/utils/imageProblems";
+import { forgetPhotoUrls } from "@/utils/photoUrls";
+import { clearPhotos, prunePhotos, readPhoto, removePhotos } from "@/utils/photoDb";
 import { recordOwnWrite, type EditGuard } from "@/utils/editGuard";
-import { createOutboxStore } from "@/utils/outboxDb";
+import { createOutboxStore, loadStoredOps } from "@/utils/outboxDb";
 import { emitSyncNotice } from "@/utils/syncNotices";
 import {
   initConnectivity,
@@ -43,6 +50,7 @@ import {
  * "Error <code>" toast (plugins/api.ts).
  */
 async function sendOp($checkapi: any, op: OutboxOp): Promise<void> {
+  if (isImageUpload(op)) return sendPhoto($checkapi, op);
   const { method, path, pathParams, query, body } = op.request;
   await $checkapi(path, {
     method,
@@ -51,6 +59,51 @@ async function sendOp($checkapi: any, op: OutboxOp): Promise<void> {
     ...(body !== undefined ? { body } : {}),
     skipErrorToast: true,
   });
+}
+
+const isImageUpload = (op: OutboxOp): boolean => op.entityType === "image" && op.kind === "create";
+
+/** How often to try again when the browser storage does not hand out a photo. */
+const PHOTO_READ_ATTEMPTS = 5;
+
+/**
+ * Upload a photo from this device. When it is not stored here (any more), another tab may
+ * have sent it already: the server answers a known id before it looks at the body, so an
+ * empty upload settles whether the image is there or lost.
+ */
+async function sendPhoto($checkapi: any, op: OutboxOp): Promise<void> {
+  let photo: Blob | null = null;
+  try {
+    photo = await readPhoto(op.entityId);
+  } catch (err) {
+    // An error without a status is tried again later.
+    if (op.attempts < PHOTO_READ_ATTEMPTS) throw err;
+    console.error("[outbox] photo is not readable", err);
+  }
+  const { method, path, pathParams, query } = op.request;
+  try {
+    await $checkapi(path, {
+      method,
+      path: pathParams,
+      query,
+      body: photo ?? new Blob([]),
+      headers: { "Content-Type": photo?.type || "application/octet-stream" },
+      skipErrorToast: true,
+    });
+  } catch (err) {
+    if (photo || errorCodeOf(err) !== "image_unsupported") throw err;
+    throw Object.assign(new ImageProblem("image_lost", { cause: err }), {
+      status: httpStatusOf(err),
+      data: { detail: { code: "image_lost" } },
+    });
+  }
+}
+
+/** Photos of uploads that never happened, see `prunePhotos`. */
+async function pruneUnusedPhotos(): Promise<void> {
+  // From the storage and not from the engine: other tabs queue ops as well.
+  const stored = await loadStoredOps();
+  await prunePhotos(new Set(stored.filter(isImageUpload).map((op) => op.entityId)));
 }
 
 // Cross-tab single-writer election for the drain (Chunk A2). Every tab may
@@ -74,6 +127,8 @@ export const useOutbox = createSharedComposable(() => {
   // Reactive set of checklist ids with an undrained op — the per-card "not yet
   // synced" indicator (WI-11) reads this; recomputed whenever the queue changes.
   const pendingCardIds = ref<Set<string>>(new Set());
+  // Images the server cannot deliver yet, and where they are instead.
+  const imageSources = shallowRef<Map<string, QueuedImageSource>>(new Map());
   const online = ref(isOnline());
   const listeners = new Set<(e: OutboxEvent) => void>();
 
@@ -88,8 +143,10 @@ export const useOutbox = createSharedComposable(() => {
     onChange: (pending) => {
       pendingCount.value = pending;
       pendingCardIds.value = pendingChecklistIds(engine.queue);
+      imageSources.value = queuedImageSources(engine.queue);
     },
     emit: (event) => {
+      if (event.type !== "idle" && isImageUpload(event.op)) void removePhotos([event.op.entityId]);
       for (const l of listeners) {
         try {
           l(event);
@@ -110,6 +167,7 @@ export const useOutbox = createSharedComposable(() => {
 
   // Load persisted ops and start draining (best-effort; no-op offline).
   void engine.init();
+  pruneUnusedPhotos().catch((err) => console.warn("[outbox] failed to clean up photos", err));
 
   return {
     /** Queue a write (WI-8/WI-9 stores call this from their optimistic actions). */
@@ -125,14 +183,19 @@ export const useOutbox = createSharedComposable(() => {
     pendingCardIds,
     /** Reactive connectivity for the UI. */
     online,
+    /** Reactive: images only this device can show yet, see `queuedImageSources`. */
+    imageSources,
     /** Force an immediate drain of queued writes — the WI-14 manual "Sync now". */
     drainNow: (): void => engine.kickDrain(),
     /**
-     * Wipe the queue (memory + IndexedDB). Called when the browser's local state
+     * Wipe the queue (memory + IndexedDB) and its photos. Called when the browser's local state
      * is invalidated on an account switch or logout (Chunk A1), so the incoming
      * user's session never drains the previous user's queued writes.
      */
-    clearAll: (): Promise<void> => engine.reset(),
+    clearAll: async (): Promise<void> => {
+      forgetPhotoUrls();
+      await Promise.all([engine.reset(), clearPhotos()]);
+    },
     /**
      * Entity ids with a queued, not-yet-drained `create` op. The delta pull
      * (utils/localSnapshot) excludes these from `known=` so the server doesn't

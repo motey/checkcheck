@@ -129,6 +129,12 @@ export async function closeSse(page: Page): Promise<void> {
 export async function openFullestCardEditor(page: Page): Promise<void> {
   const allCards = page.locator("[data-testid=checklist-board] .checklist-preview");
   await expect(allCards.first()).toBeVisible();
+  // Load the whole board, so the choice does not depend on what is on the first page.
+  const more = page.locator("[data-testid=checklist-board] > li.no-drag");
+  await expect(async () => {
+    if (await more.count()) await more.scrollIntoViewIfNeeded({ timeout: 500 });
+    expect(await more.count()).toBe(0);
+  }).toPass({ timeout: 10_000 });
 
   // The "+ N checked items" divider only renders in separated mode.
   const separated = allCards.filter({ hasText: /\+\s*\d+\s*checked items/ });
@@ -143,7 +149,8 @@ export async function openFullestCardEditor(page: Page): Promise<void> {
   let bestIndex = 0;
   let bestHeight = -1;
   for (let i = 0; i < count; i++) {
-    const box = await cards.nth(i).boundingBox();
+    // The card, not its grid cell: that is as tall as the tallest card of the row.
+    const box = await cards.nth(i).locator(".checklist").boundingBox();
     if (box && box.height > bestHeight) {
       bestHeight = box.height;
       bestIndex = i;
@@ -225,4 +232,20 @@ export async function shootUnion(
   const path = resolve(SHOTS_DIR, `${name}.png`);
   await mkdir(dirname(path), { recursive: true });
   await page.screenshot({ path, clip, animations: "disabled" });
+}
+
+/** Open one of the seeded cards with images, by its title, with all images loaded. */
+export async function openCardWithImages(page: Page, title: string, images: number): Promise<void> {
+  const res = await page.request.get("/api/checklist", { params: { search: title, limit: 5 } });
+  const card = (await res.json()).items.find((c: { name: string }) => c.name === title);
+  expect(card, `no seeded card "${title}"`).toBeTruthy();
+  await page.goto(`/card/${card.id}`);
+  await expect
+    .poll(() =>
+      page
+        .locator("[role=dialog] img")
+        .evaluateAll((imgs) => imgs.filter((img) => (img as HTMLImageElement).naturalWidth > 0).length)
+    )
+    .toBe(images);
+  await stabilize(page);
 }

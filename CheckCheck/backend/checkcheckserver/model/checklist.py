@@ -20,6 +20,7 @@ from checkcheckserver.model._base_model import (
     SoftDeleteMixin,
 )
 from checkcheckserver.model.checklist_color_scheme import ChecklistColorScheme
+from checkcheckserver.model.checklist_image import CheckListImage, CheckListImageRead
 from checkcheckserver.model.checklist_position import (
     CheckListPosition,
     CheckListPositionApiCreate,
@@ -107,6 +108,17 @@ class CheckList(CheckListBase, TimestampedModel, SoftDeleteMixin, table=True):
         link_model=CheckListLabel,
         sa_relationship_kwargs={"lazy": "joined", "viewonly": True},
     )
+    # The live images in their order. Read-only, written through CheckListImageCRUD.
+    # `selectin`, because a second joined collection would multiply the rows.
+    images: List[CheckListImage] = Relationship(
+        sa_relationship_kwargs={
+            "lazy": "selectin",
+            "viewonly": True,
+            "primaryjoin": "and_(CheckList.id == CheckListImage.checklist_id, "
+            "CheckListImage.deleted_at.is_(None))",
+            "order_by": "(CheckListImage.index, CheckListImage.id)",
+        },
+    )
 
 
 class CheckListUpdate(CheckListBase):
@@ -179,6 +191,10 @@ class CheckListCopyRequest(BaseTable):
         "Items not in the map get a server-generated id; keys that are not copied "
         "items of the source card are ignored.",
     )
+    image_ids: Dict[uuid.UUID, uuid.UUID] = Field(
+        default_factory=dict,
+        description="The same for the images of the source card, which are all copied.",
+    )
 
 
 class CheckListCountsPublic(BaseTable):
@@ -211,4 +227,7 @@ class CheckListApiWithSubObj(CheckListApi):
         description="Those of `labels` that only the caller sees on this card, also when "
         "the label is shared: the caller attached them, the owner of the card did not. "
         "Always empty on the caller's own cards.",
+    )
+    images: list[CheckListImageRead] = Field(
+        description="The images on the card, in their order.",
     )

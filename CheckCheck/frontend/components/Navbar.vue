@@ -68,6 +68,13 @@
             <span data-testid="menu-api-keys">API keys</span>
           </template>
 
+          <template #images-leading>
+            <UIcon name="i-lucide-images" class="size-5 shrink-0 text-muted" />
+          </template>
+          <template #images-label>
+            <span data-testid="menu-images">Image storage</span>
+          </template>
+
           <template #logout-leading>
             <UIcon name="i-lucide-log-out" class="size-5 shrink-0 text-error" />
           </template>
@@ -79,7 +86,7 @@
       </div>
     </div>
 
-    <!-- Both panes are places: the URL is the single source of truth and the
+    <!-- The panes are places: the URL is the single source of truth and the
          modals mount once (declarative v-model:open, so they can't
          double-dialog). Every close path (the close button, Escape, a backdrop
          click) lands in the setter below and therefore in closeSettings(),
@@ -87,6 +94,7 @@
          reopened without navigating away first. -->
     <ApiKeysModal v-model:open="apiKeysOpen" />
     <NotificationSettingsModal v-model:open="notificationSettingsOpen" />
+    <ImageStorageModal v-model:open="imagesOpen" />
   </div>
 </template>
 
@@ -95,7 +103,7 @@ import type { DropdownMenuItem } from "@nuxt/ui";
 import { useUserStore } from "@/stores/user";
 import { usePublicConfigStore } from "@/stores/publicConfig";
 import { useConnectivity } from "@/composables/useConnectivity";
-import { useAppRoute } from "~/composables/useAppRoute";
+import { useAppRoute, type SettingsPane } from "~/composables/useAppRoute";
 import { isLocalFirstEnabled } from "@/utils/localFirst";
 import { clearLocalState } from "@/utils/localSnapshot";
 import { unregisterPushOnLogout } from "@/utils/pushLifecycle";
@@ -122,18 +130,18 @@ const initials = computed(() => {
   return (parts[0][0] + parts[1][0]).toUpperCase();
 });
 
-// The two settings panes are URL-reflected places (/settings/notifications and
-// /settings/api-keys), so no component holds a boolean for either: these
+// The settings panes are URL-reflected places (/settings/notifications,
+// /settings/api-keys, /settings/images), so no component holds a boolean for one: these
 // computeds read the route and their setters navigate.
 const { settingsPane, openSettings, closeSettings } = useAppRoute();
 
-function paneModel(pane: "notifications" | "api-keys") {
+function paneModel(pane: SettingsPane) {
   return computed({
     get: () => settingsPane.value === pane,
     set: (open: boolean) => {
       // Only the user closing the dialog drives a route change; opening is
       // already what put the pane in the URL. And only the pane that is really
-      // on screen may act on it: both dialogs are mounted at all times and share
+      // on screen may act on it: the dialogs are mounted at all times and share
       // one closeSettings(), so a stray `update:open=false` from the closed one
       // (Reka emits on mount and on teardown) would otherwise close whichever
       // pane had just opened, leaving the URL back at "/" a frame later.
@@ -143,6 +151,7 @@ function paneModel(pane: "notifications" | "api-keys") {
 }
 const apiKeysOpen = paneModel("api-keys");
 const notificationSettingsOpen = paneModel("notifications");
+const imagesOpen = paneModel("images");
 
 // Notifications only exist where sharing does (nothing else emits any), so the
 // entry follows the same feature gate as the bell itself: an instance with
@@ -169,6 +178,9 @@ const userMenuItems = computed(
         slot: "api-keys" as const,
         onSelect: () => openSettings("api-keys"),
       },
+      ...(publicConfig.imagesEnabled
+        ? [{ label: "Image storage", slot: "images" as const, onSelect: () => openSettings("images") }]
+        : []),
       {
         label: "Logout",
         slot: "logout" as const,
