@@ -5,6 +5,12 @@ on [Keep a Changelog](https://keepachangelog.com/); dates are ISO-8601.
 
 ## [Unreleased]
 
+## [1.2.0-beta.2] - 2026-12-26
+
+Items can be indented by dragging, and dragging headings and items is easier to follow,
+above all on phones. No database migration and no configuration changes since
+1.2.0-beta.1.
+
 ### Added
 
 - **Indent and outdent items by dragging.** Drag the handle of an item to the right to
