@@ -86,9 +86,10 @@ reads a cached row without `kind` as an item.
 * **"All done"** needs at least one item: an empty section is not done.
 * **Dragging a heading:** all item rows fold away during the drag, so only headings
   remain and every possible place is a section border. A drop above the unnamed section
-  lands below it. Folding is animated (`composables/useDragFold.ts`): padding replaces
-  the lost height, so the heading stays under the pointer. Meanwhile every heading shows
-  its item count. The FormKit library stays; if this does not work with it, stop and
+  lands below it. The only heading of a card would then have nowhere to go, so it is
+  dragged alone, between the items, which all stay in view. Folding is animated
+  (`composables/useDragFold.ts`): padding replaces the lost height, so the heading stays
+  under the pointer. Meanwhile every heading shows its item count. The FormKit library stays; if this does not work with it, stop and
   ask Tim.
 * **Half loaded card offline:** moving a section is refused with a notice, because
   unknown items would be left behind in the wrong section.

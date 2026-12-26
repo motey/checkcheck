@@ -186,7 +186,22 @@ describe("dragging", () => {
 
   it("moves a section to the top when there is no unnamed one", () => {
     expect(drop("#H a #I b", "I", null)).toBe("#I b #H a");
-    expect(drop("a b #H c", "H", null)).toBe("a b #H c");
+    expect(drop("a b #H c #I", "H", null)).toBe("a b #H c #I");
+  });
+
+  it("moves the only heading alone, but never into a group", () => {
+    expect(drop("a b #H c", "H", null)).toBe("#H a b c");
+    expect(drop("a b #H c", "H", "a")).toBe("a #H b c");
+    expect(drop("a b #H c", "H", "c")).toBe("a b c #H");
+    expect(drop("a -b -c d #H", "H", "a")).toBe("a -b -c #H d");
+    expect(drop("a -b -c d #H", "H", "b")).toBe("a -b -c #H d");
+  });
+
+  it("keeps levels and hidden checked items when the only heading moves", () => {
+    // b only counted as a normal item because it was first in the section.
+    expect(drop("a #H -b c", "H", null)).toBe("#H a b c");
+    expect(drop("a x* #H b", "H", "a", false)).toBe("a x* #H b");
+    expect(drop("a -x* b #H", "H", "a", false)).toBe("a -x* #H b");
   });
 
   it("keeps the level of a first item that only counts as one", () => {

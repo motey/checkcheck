@@ -10,6 +10,8 @@ on [Keep a Changelog](https://keepachangelog.com/); dates are ISO-8601.
 - **Moving a section is easier to follow.** While you drag a heading, the items fold
   away smoothly and every heading shows how many items it has. After the drop they
   come back. The heading stays under the pointer.
+- **A single heading can be moved between the items.** If a card has only one heading,
+  dragging it moves just the heading, for example above items that were there before.
 
 ### Fixed
 

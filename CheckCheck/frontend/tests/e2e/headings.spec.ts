@@ -102,7 +102,7 @@ test.describe("headings", () => {
     await root.page().getByRole("menuitem", { name: entry, exact: true }).click();
   }
 
-  async function drag(page: Page, source: Locator, target: Locator, targetYFraction = 0.8) {
+  async function drag(page: Page, source: Locator, target: Locator, targetYFraction = 0.8, folds = true) {
     await source.hover();
     const src = (await source.locator(".list-item-drag-handle").boundingBox())!;
     const x = src.x + src.width / 2;
@@ -111,8 +111,8 @@ test.describe("headings", () => {
     await page.mouse.down();
     await page.mouse.move(x + 2, y + 6, { steps: 5 });
     // Read the target only now: folding rows away for the drag moves it. With a heading
-    // in hand only headings stay in the list.
-    if ((await source.getAttribute("data-testid")) === "heading-row") {
+    // in hand only headings stay in the list, unless it is the only one.
+    if (folds && (await source.getAttribute("data-testid")) === "heading-row") {
       const list = source.locator("xpath=ancestor::ul[1]");
       await expect(list.locator("[data-testid=item-row]:visible")).toHaveCount(0);
     }
@@ -268,6 +268,19 @@ test.describe("headings", () => {
         .toBe(0);
       await expect(dialog.locator("[data-testid=section-open-count]")).toHaveCount(0);
     });
+  });
+
+  test("the only heading is dragged alone, the items stay in view", async ({ page }) => {
+    const card = await makeCard(page, "Milk Bag -Soap #Bath Bread");
+    const dialog = await openCard(page, card.name);
+    await expect.poll(() => shownOutline(dialog)).toBe("Milk Bag -Soap #Bath Bread");
+
+    await drag(page, row(dialog, "Bath"), row(dialog, "Milk"), 0.2, false);
+    await expect.poll(() => shownOutline(dialog)).toBe("#Bath Milk Bag -Soap Bread");
+    await expect.poll(() => serverOutline(page, card.id)).toBe("#Bath Milk Bag -Soap Bread");
+
+    await drag(page, row(dialog, "Bath"), row(dialog, "Milk"), 0.8, false);
+    await expect.poll(() => serverOutline(page, card.id)).toBe("Milk #Bath Bag -Soap Bread");
   });
 
   test("the section menu only touches its own section", async ({ page }) => {

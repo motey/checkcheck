@@ -262,7 +262,8 @@ function withBlockAt<T extends TreeItem>(
  * collapsed or not, it becomes the first item of that section.
  *
  * A heading takes its whole section along and only lands between two sections: after
- * the one it was dropped into, and never above the unnamed one.
+ * the one it was dropped into, and never above the unnamed one. The only heading of a
+ * card has no other section to pass, so it moves alone, between any two groups.
  */
 export function planDrop<T extends TreeItem>(
   items: readonly T[],
@@ -272,7 +273,10 @@ export function planDrop<T extends TreeItem>(
   const nodes = buildItemTree(items);
   const moved = nodes.find((n) => n.item.id === movedId);
   if (!moved) return [];
-  const block = nodes.filter((n) => n === moved || n.parent?.id === movedId || n.heading?.id === movedId);
+  const onlyHeading = isHeading(moved.item) && nodes.filter((n) => isHeading(n.item)).length === 1;
+  const block = onlyHeading
+    ? [moved]
+    : nodes.filter((n) => n === moved || n.parent?.id === movedId || n.heading?.id === movedId);
   const blockIds = new Set(block.map((n) => n.item.id));
   const rest = nodes.filter((n) => !blockIds.has(n.item.id));
   const shown = shownOrder.filter((id) => id === movedId || !blockIds.has(id));
@@ -280,6 +284,12 @@ export function planDrop<T extends TreeItem>(
   const positionOf = (id: string | undefined) => (id ? rest.findIndex((n) => n.item.id === id) : -1);
 
   const above = positionOf(shown[slot - 1]);
+  if (onlyHeading) {
+    // Not moved at all: it must not pass the hidden checked items above it.
+    const order = nodes.map((n) => n.item.id).filter((id) => shown.includes(id));
+    if (order.every((id, i) => id === shown[i])) return [];
+    return writesFor(nodes, withBlockAt(rest, block, above === -1 ? 0 : groupEnd(rest, above)), blockIds);
+  }
   if (isHeading(moved.item)) {
     // From -1 (dropped at the top) this ends behind the unnamed section.
     return writesFor(nodes, withBlockAt(rest, block, sectionEnd(rest, above)), blockIds);
