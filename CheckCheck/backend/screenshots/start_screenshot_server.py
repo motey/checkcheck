@@ -42,6 +42,7 @@ from __future__ import annotations
 import json
 import multiprocessing
 import os
+import shutil
 import sys
 import time
 from pathlib import Path
@@ -56,6 +57,9 @@ PORT = 8183
 # the Playwright auth setup expects.
 PROVISIONING = _BACKEND_DIR / "e2e" / "provisioning_data" / "test_users.yaml"
 FRONTEND_DIR = _BACKEND_DIR.parent / "frontend" / ".output" / "public"
+
+# The seeder fills it, so only --seed-only empties it.
+IMAGES_DIR = Path(__file__).parent / "card_images"
 
 ADMIN_USER = "admin3"
 ADMIN_PW = "password123"
@@ -87,6 +91,7 @@ def _configure_env() -> None:
     os.environ["AUTH_BASIC_USER_DB_REGISTER_ENABLED"] = "false"
     os.environ["AUTH_ACCESS_TOKEN_EXPIRES_MINUTES"] = "1000"
     os.environ["LOG_LEVEL"] = "WARNING"
+    os.environ["IMAGE_STORAGE_DIR"] = str(IMAGES_DIR)
     os.environ["APP_PROVISIONING_DATA_YAML_FILES"] = json.dumps([str(PROVISIONING)])
     # Notification channels, all on, mirroring e2e/start_e2e_server.py. Without
     # them the settings dialog photographs as a single "In the app" column above
@@ -205,6 +210,7 @@ def main() -> None:
     _configure_env()
 
     if seed_only:
+        shutil.rmtree(IMAGES_DIR, ignore_errors=True)
         _seed()
         return
 

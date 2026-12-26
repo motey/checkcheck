@@ -5,6 +5,30 @@ on [Keep a Changelog](https://keepachangelog.com/); dates are ISO-8601.
 
 ## [Unreleased]
 
+Cards can have images. There is one database migration, which runs by itself at the first
+start. **To switch images on, add a volume for them**, see the
+[upgrade notes](docs/UPGRADING.md).
+
+### Added
+
+- **Images on cards.** One image becomes the cover of the card, several are shown as a
+  gallery below the notes. (Migration `0023`.)
+  - On a phone, take a photo or choose some from the gallery. On a computer, use the file
+    dialog, drop files on a card, or paste an image into the open card.
+  - Click an image to see it in full size. Go on with the arrow keys or by swiping, and
+    download or delete it there. In the open card, drag the images to sort them.
+  - It works offline: the photo is on the card at once and is uploaded later. Previews
+    you have seen before are also shown offline.
+  - JPEG, PNG, WebP, GIF, HEIC and AVIF can be added. Very large photos are scaled down,
+    and location and camera data are removed.
+  - People you share a card with see its images, and so do visitors of a public link.
+    Copies of a card keep the images.
+  - "Image storage" in the avatar menu shows how much of your storage is used.
+- For administrators: the new settings `IMAGE_STORAGE_DIR`, `IMAGE_MAX_FILE_SIZE_MB`,
+  `IMAGE_MAX_PER_CARD` and `IMAGE_QUOTA_PER_USER_MB`. Images belong in the backup, and a
+  reverse proxy has to allow uploads of this size. See
+  [Images](docs/deployment.md#images).
+
 ## [1.2.0-beta.2] - 2026-12-26
 
 Items can be indented by dragging, and dragging headings and items is easier to follow,

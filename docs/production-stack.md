@@ -141,6 +141,7 @@ services:
     volumes:
       - ./config/config.yml:/config/config.yml:ro
       - checkcheck-export-cache:/data/export_cache
+      - checkcheck-images:/data/images
     networks: [proxy, internal]
     labels:
       - traefik.enable=true
@@ -261,6 +262,7 @@ volumes:
   traefik-letsencrypt:
   checkcheck-db:
   checkcheck-export-cache:
+  checkcheck-images:
   keycloak-db:
 ```
 
@@ -279,6 +281,9 @@ Notes on the choices:
   `/api/health` probe that includes a database round-trip), so
   `docker compose ps` shows real readiness. That URL is also a good target
   for an uptime monitor: `https://checklists.example.com/api/health`.
+- **The images users put on cards are in the `checkcheck-images` volume.** The backup
+  containers only cover the databases, so add this volume to your own backup (see
+  [Backups](deployment.md#backups)). Traefik has no limit on the size of uploads.
 - Both backup containers dump into `./backups` on the host, where any
   off-site sync tool of yours (rsync, restic, a cloud drive) can pick them up.
 

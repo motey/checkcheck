@@ -5,10 +5,10 @@ changes see [`../CHANGELOG.md`](../CHANGELOG.md).
 
 ---
 
-## 1.2.0: headings, subitems and shared labels (migrations `0021` and `0022`)
+## 1.2.0: headings, subitems, shared labels and images (migrations `0021` to `0023`)
 
-Pull the new image and restart. Both migrations run by themselves at the first
-start, and there are no configuration changes. Back up the database before the
+Pull the new image and restart. The migrations run by themselves at the first
+start. Back up the database before the
 upgrade: 1.1.2 cannot run on the migrated database, so going back means restoring
 that backup (see [Backups](deployment.md#backups)).
 
@@ -17,11 +17,30 @@ that backup (see [Backups](deployment.md#backups)).
 - **`0022`** adds the tables `label_share` and `label_group_share`, and four columns
   to `checklist_collaborator` that record whether access comes from a direct share
   or from a label. Existing shares keep their level and status.
+- **`0023`** adds the table `checklist_image`.
+
+**To use images on cards, add a volume.** Without it everything else works, and
+images stay switched off:
+
+```yaml
+services:
+  checkcheck:
+    volumes:
+      - checkcheck-images:/data/images
+
+volumes:
+  checkcheck-images:
+```
+
+Then add this volume to your backup, and check the upload limit of your reverse proxy:
+nginx allows only 1 MB by default. Details are in
+[deployment.md](deployment.md#images).
 
 If you use the API with your own scripts:
 
 - The items of a card now include its headings (`kind: "heading"`). Skip them if you
   only want items.
+- A card has a new field `images`.
 - `GET /api/label` also returns labels that others share with you. Check
   `my_permission` before you change one.
 - `indentation` of an item accepts only `0` and `1`.

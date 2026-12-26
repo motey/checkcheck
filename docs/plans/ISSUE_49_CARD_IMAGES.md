@@ -8,7 +8,7 @@ Branch: `feat/issue-49-card-images`, based on `release/1.2.0-beta.2`. Started 20
 | F1 | client: types, rules, image preparation, local photo store, outbox, delta, store actions, unit tests | done 2026-12-26 |
 | F2 | board: cover, gallery, viewer, public link, offline cache for previews | done |
 | F3 | editor: add (picker, camera, drop, paste), reorder, remove, quota in the settings | done |
-| R1 | E2E, user docs, changelog, screenshots, phone check by Tim | open |
+| R1 | E2E, user docs, changelog, screenshots, phone check by Tim | done, phone check by Tim open |
 
 One local commit per package, never push without an order from Tim.
 
@@ -86,12 +86,6 @@ deleted: a wrong or empty database next to the right folder must not cost any ph
 **Tests:** `tests/tests_images.py`. The test instance runs with small limits (2 MB per file,
 4 images per card, 1 MB per user) and a folder of its own.
 
-**For R1:** the compose examples in `README.md`, `docs/deployment.md` and
-`docs/production-stack.md` need the volume line, `docs/UPGRADING.md` the step for existing
-installations, `docs/administration.md` the folder in the backup, and the proxy notes the
-body size (nginx allows 1 MB by default). The licence of `heic-to` (LGPL-3.0) needs a
-mention next to the MIT licence of the app. The development seed data has no images yet.
-
 ## Client
 
 **F1** (done)
@@ -150,3 +144,19 @@ mention next to the MIT licence of the app. The development seed data has no ima
 * Quota: `/settings/images`, "Image storage" in the user menu.
 * Tests: `card-images-editor.spec.ts`, `touch-images.spec.ts`, `imageTransfer.spec.ts`. Not
   covered: moving a tile by touch, and the real camera. Both are for the phone check.
+
+## Release (R1)
+
+* Docs: volume line in all compose examples, section "Images" in `docs/deployment.md`
+  (limits, body size of the proxy, backup), `docs/administration.md`, `docs/UPGRADING.md`,
+  changelog, licence note for `heic-to` in `README.md`.
+* The seeder draws its own pictures (`dev/_seed_images.py`) for two cards, "Hiking weekend"
+  and "Places to visit". All docs screenshots are new, two of them show images.
+
+**Phone check by Tim** (what the tests cannot show):
+1. "Take photo" opens the back camera, "Choose from gallery" the photos, also right after a
+   camera photo.
+2. An iPhone photo (HEIC) and a photo in portrait arrive upright.
+3. Press and hold on a tile in the open card, then move it.
+4. Swipe in the viewer, down to close, and pinch to zoom.
+5. Add a photo in flight mode, close the app, open it, switch flight mode off.

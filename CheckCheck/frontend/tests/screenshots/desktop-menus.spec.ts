@@ -59,8 +59,12 @@ test("DesktopCompactShowItemOptions", async ({ page }) => {
   // in the shot once the dropdown takes the pointer-events lock.
   await revealCardFooter(page);
 
-  // First card on the board, and the kebab menu in its footer.
-  const card = page.locator("[data-testid=checklist-board] .checklist-preview").first();
+  // The first card with checked items (all menu entries are active, and it is tall enough
+  // to show behind the menu), and the kebab menu in its footer.
+  const card = page
+    .locator("[data-testid=checklist-board] .checklist-preview")
+    .filter({ hasText: /\+\s*\d+\s*checked items/ })
+    .first();
   await expect(card).toBeVisible();
   await card.locator("[data-testid=card-options-menu]").click();
 
@@ -94,10 +98,8 @@ test("DesktopCompactShowItemSuggestions", async ({ page }) => {
   await page.reload();
   await expect(page.locator("[data-testid=checklist-board]")).toBeVisible();
 
-  const card = page
-    .locator("[data-testid=checklist-board] .checklist-preview")
-    .filter({ hasText: clName })
-    .first();
+  // By id: a seeded card may have the same name.
+  const card = page.locator(`[data-card-id="${cl.id}"]`);
   await expect(card).toBeVisible();
   await card.locator("[data-testid=card-title]").click();
 
