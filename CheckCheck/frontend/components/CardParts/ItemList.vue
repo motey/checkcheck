@@ -27,7 +27,7 @@
 // store and performs no write. It takes the items to show and emits `reorder`
 // with the dropped order for the surface to persist however it persists things.
 import { useDragAndDrop } from "@formkit/drag-and-drop/vue";
-import { animations } from "@formkit/drag-and-drop";
+import { animations, parents, type DragState } from "@formkit/drag-and-drop";
 import { computed, ref } from "vue";
 import type { PropType } from "vue";
 import { isHeading, type ItemRow } from "@/utils/itemTree";
@@ -105,6 +105,24 @@ function idsToFold(id: string): Set<string> {
   return ids;
 }
 
+function onDragStarted(id: string) {
+  dragInProgress = true;
+  const folded = idsToFold(id);
+  // Not in the same tick: browsers cancel a native drag when the layout changes
+  // during dragstart.
+  if (folded.size) setTimeout(() => { if (dragInProgress) hiddenWhileDragging.value = folded; });
+}
+
+// Not the `onDragstart` option: the library calls that for mouse drags only. This
+// event comes for touch drags as well.
+const dragStartPlugin = (list: HTMLElement) => ({
+  setup() {
+    parents.get(list)?.on("dragStarted", (state) => {
+      onDragStarted(((state as DragState<CheckListItemType>).draggedNode.data.value).id);
+    });
+  },
+});
+
 const [ItemsView, draggableItems] = useDragAndDrop(checklistItems, {
   dragHandle: ".list-item-drag-handle",
   // Touch reorder inside the (transformed) editor modal: mirror the board-card
@@ -120,15 +138,9 @@ const [ItemsView, draggableItems] = useDragAndDrop(checklistItems, {
   longPress: true,
   longPressDuration: 250,
   longPressClass: "list-item-longpress",
-  onDragstart: (event) => {
-    dragInProgress = true;
-    const id = (event.draggedNode.data.value as CheckListItemType).id;
-    const folded = idsToFold(id);
-    // Not in the same tick: browsers cancel a native drag when the layout changes
-    // during dragstart.
-    if (folded.size) setTimeout(() => { if (dragInProgress) hiddenWhileDragging.value = folded; });
-  },
   onDragend: (event) => {
+    // The library reports a cancelled touch drag twice.
+    if (!dragInProgress) return;
     dragInProgress = false;
     hiddenWhileDragging.value = new Set();
     const draggedItem = event.draggedNode.data.value as CheckListItemType;
@@ -138,7 +150,7 @@ const [ItemsView, draggableItems] = useDragAndDrop(checklistItems, {
     dropCount.value++;
   },
   draggable: (el) => props.enableDrag && !(el && el.classList.contains('no-drag')),
-  plugins: [animations()],
+  plugins: [animations(), dragStartPlugin],
 });
 </script>
 

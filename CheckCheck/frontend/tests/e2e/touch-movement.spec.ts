@@ -141,4 +141,41 @@ test.describe("touch movement", () => {
     // A press-and-hold past the threshold arms the drag (adds .dnd-longpress).
     expect(await touchHold(page, card, 400), "press-hold should arm the drag").toBe(true);
   });
+
+  test("dragging a heading by touch folds the items away until the drop", async ({ page }) => {
+    const name = `Touch-Section-${Date.now()}`;
+    const cl = await apiPost(page, "/api/checklist", { name });
+    cleanup.push(cl.id);
+    for (const [kind, text] of [["heading", "Bath"], ["item", "Soap"], ["heading", "Food"], ["item", "Bread"]]) {
+      await apiPost(page, `/api/checklist/${cl.id}/item`, { kind, text });
+    }
+
+    await page.goto("/");
+    const card = page.locator("[data-testid=checklist-board] .checklist-preview").filter({ hasText: name });
+    await card.locator("[data-testid=card-title]").tap();
+    const dialog = page.locator('[role="dialog"]:has(.checklist)');
+    const items = dialog.locator("[data-testid=item-row]:visible");
+    await expect(items).toHaveCount(2);
+
+    const handle = dialog.locator("[data-testid=heading-row]").first().locator(".list-item-drag-handle");
+    const at = await centre(handle);
+    const send = (type: string, dx: number) =>
+      handle.evaluate(
+        (el, { type, x, y }) =>
+          el.dispatchEvent(
+            new PointerEvent(type, {
+              pointerType: "touch", pointerId: 1, isPrimary: true, button: 0,
+              clientX: x, clientY: y, bubbles: true, cancelable: true, composed: true,
+            })
+          ),
+        { type, x: at.x + dx, y: at.y }
+      );
+    await send("pointerdown", 0);
+    // The hold that arms the drag.
+    await page.waitForTimeout(350);
+    await send("pointermove", 1);
+    await expect(items).toHaveCount(0);
+    await send("pointerup", 1);
+    await expect(items).toHaveCount(2);
+  });
 });
