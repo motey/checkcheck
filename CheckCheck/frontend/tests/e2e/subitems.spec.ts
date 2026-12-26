@@ -242,6 +242,70 @@ test.describe("subitems", () => {
     await expect.poll(() => shownOutline(dialog)).toBe("Soap -Bag Map Tent -Pegs");
   });
 
+  /** The highlighted rows; "(X)" is a context line. */
+  const highlighted = (root: Locator) =>
+    root.locator("[data-drop-parent]").evaluateAll((els) =>
+      els.map((el) => {
+        const line = el.getAttribute("data-testid") === "subitem-context";
+        const text = el.querySelector(line ? ".md-inline" : "[data-testid=item-text-rendered]")?.textContent?.trim();
+        return line ? `(${text})` : text;
+      })
+    );
+
+  test("the item a dragged one will belong to is highlighted until the drop", async ({ page }) => {
+    const card = await makeCard(page, "Bag Soap Map -Pegs");
+    const dialog = await openCard(page, card.name);
+    await expect.poll(() => shownOutline(dialog)).toBe("Bag Soap Map -Pegs");
+    const bag = row(dialog, "Bag");
+    const background = () => bag.evaluate((el) => getComputedStyle(el).backgroundColor);
+    const plain = await background();
+    const size = await bag.boundingBox();
+
+    await dragSideways(page, row(dialog, "Soap"), 40, undefined, false);
+    expect(await highlighted(dialog)).toEqual(["Bag"]);
+    await expect.poll(background).not.toBe(plain);
+    expect(await bag.boundingBox()).toEqual(size);
+    // Live: back, and right again.
+    const { x, y } = (await row(dialog, "Soap").locator(".list-item-drag-handle").boundingBox())!;
+    await page.mouse.move(x - 20, y + 8, { steps: 5 });
+    await expect.poll(() => highlighted(dialog)).toEqual([]);
+    await page.mouse.move(x + 60, y + 8, { steps: 5 });
+    await expect.poll(() => highlighted(dialog)).toEqual(["Bag"]);
+    await page.mouse.up();
+    await expect.poll(() => highlighted(dialog)).toEqual([]);
+    await expect.poll(() => serverOutline(page, card.id)).toBe("Bag -Soap Map -Pegs");
+    await expect.poll(background).toBe(plain);
+
+    // A subitem shows its item from the start, and the new one while it moves.
+    await dragSideways(page, row(dialog, "Soap"), 10, undefined, false);
+    expect(await highlighted(dialog)).toEqual(["Bag"]);
+    const pegs = (await row(dialog, "Pegs").boundingBox())!;
+    await page.mouse.move(x, pegs.y + pegs.height * 0.8, { steps: 20 });
+    await expect.poll(() => highlighted(dialog)).toEqual(["Map"]);
+    // Cancelled.
+    await page.keyboard.press("Escape");
+    await expect.poll(() => highlighted(dialog)).toEqual([]);
+    await expect(row(dialog, "Soap")).toBeVisible();
+    await page.mouse.up();
+  });
+
+  test("the context line is highlighted for an item in the other list", async ({ page }) => {
+    const card = await makeCard(page, "Tent Bag* -Soap -Comb Map");
+    const dialog = await openCard(page, card.name);
+    await expect.poll(() => shownOutline(dialog)).toBe("Tent (Bag) -Soap -Comb Map Bag*");
+
+    await dragSideways(page, row(dialog, "Map"), 40, undefined, false);
+    expect(await highlighted(dialog)).toEqual(["(Bag)"]);
+    await page.mouse.up();
+    await expect.poll(() => highlighted(dialog)).toEqual([]);
+    await expect.poll(() => serverOutline(page, card.id)).toBe("Tent Bag* -Soap -Comb -Map");
+    // The row that carries the line itself.
+    await dragSideways(page, row(dialog, "Soap"), 10, undefined, false);
+    expect(await highlighted(dialog)).toEqual(["(Bag)"]);
+    await page.mouse.up();
+    await expect.poll(() => highlighted(dialog)).toEqual([]);
+  });
+
   test("offline changes to a group reach the server afterwards", async ({ page }) => {
     const card = await makeCard(page, "Bag -Soap Tent -Pegs Map");
     const dialog = await openCard(page, card.name);
@@ -278,7 +342,9 @@ test.describe("subitems", () => {
       await expect.poll(() => shownOutline(items)).toBe("Bag -Soap -Map");
       expect(await dragSideways(anon, row(items, "Map"), -40)).toBe("0");
       await expect.poll(() => serverOutline(page, card.id)).toBe("Bag -Soap Map");
-      expect(await dragSideways(anon, row(items, "Map"), 40)).toBe("1");
+      expect(await dragSideways(anon, row(items, "Map"), 40, undefined, false)).toBe("1");
+      expect(await highlighted(items)).toEqual(["Bag"]);
+      await anon.mouse.up();
       await expect.poll(() => serverOutline(page, card.id)).toBe("Bag -Soap -Map");
       await row(items, "Bag").getByRole("checkbox").click();
       await expect.poll(() => serverOutline(page, card.id)).toBe("Bag* -Soap* -Map*");

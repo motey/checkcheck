@@ -86,6 +86,46 @@ async function touchHold(page: Page, loc: Locator, holdMs: number): Promise<bool
   return armed;
 }
 
+/**
+ * Drag the row of a list by touch: `dx` sideways, and to `toY` if given. `beforeDrop` can
+ * look at the list with the finger still down. `end` "pointercancel" is what the browser
+ * sends when it takes the touch away.
+ */
+async function touchDrag(
+  page: Page,
+  row: Locator,
+  { dx = 0, toY, beforeDrop, end = "pointerup" }: {
+    dx?: number;
+    toY?: number;
+    beforeDrop?: () => Promise<void>;
+    end?: "pointerup" | "pointercancel";
+  }
+) {
+  const at = await centre(row.locator(".list-item-drag-handle"));
+  const send = (type: string, x: number, y: number) =>
+    page.evaluate(
+      ({ type, x, y }) =>
+        document.elementFromPoint(x, y)!.dispatchEvent(
+          new PointerEvent(type, {
+            pointerType: "touch", pointerId: 1, isPrimary: true, button: 0,
+            clientX: x, clientY: y, bubbles: true, cancelable: true, composed: true,
+          })
+        ),
+      { type, x, y }
+    );
+  await send("pointerdown", at.x, at.y);
+  // The hold that arms the drag.
+  await page.waitForTimeout(350);
+  const endY = toY ?? at.y;
+  for (let i = 1; i <= 10; i++) {
+    await send("pointermove", at.x + (dx * i) / 10, at.y + ((endY - at.y) * i) / 10);
+    // The list is rendered anew between two moves, as with a real finger.
+    await page.waitForTimeout(30);
+  }
+  await beforeDrop?.();
+  await send(end, at.x + dx, endY);
+}
+
 // ── tests ─────────────────────────────────────────────────────────────────────
 
 test.describe("touch movement", () => {
@@ -190,39 +230,28 @@ test.describe("touch movement", () => {
     const rows = page.locator('[role="dialog"]:has(.checklist) ul > li:not(#dnd-dragged-node-clone) [data-testid=item-row]');
     await expect(rows).toHaveCount(3);
 
-    async function touchDrag(index: number, dx: number, toY?: number) {
-      const row = rows.nth(index);
-      const at = await centre(row.locator(".list-item-drag-handle"));
-      const send = (type: string, x: number, y: number) =>
-        page.evaluate(
-          ({ type, x, y }) =>
-            document.elementFromPoint(x, y)!.dispatchEvent(
-              new PointerEvent(type, {
-                pointerType: "touch", pointerId: 1, isPrimary: true, button: 0,
-                clientX: x, clientY: y, bubbles: true, cancelable: true, composed: true,
-              })
-            ),
-          { type, x, y }
-        );
-      await send("pointerdown", at.x, at.y);
-      // The hold that arms the drag.
-      await page.waitForTimeout(350);
-      const endY = toY ?? at.y;
-      for (let i = 1; i <= 10; i++) {
-        await send("pointermove", at.x + (dx * i) / 10, at.y + ((endY - at.y) * i) / 10);
-        // The list is rendered anew between two moves, as with a real finger.
-        await page.waitForTimeout(30);
-      }
-      await send("pointerup", at.x + dx, endY);
-    }
+    const highlighted = page.locator("[data-drop-parent]");
+    const showsParent = async (text: string) => {
+      await expect(highlighted).toHaveCount(1);
+      await expect(highlighted.locator("[data-testid=item-text-rendered]")).toHaveText(text);
+    };
 
-    await touchDrag(1, 40);
+    await touchDrag(page, rows.nth(1), { dx: 40, beforeDrop: () => showsParent("Bag") });
+    await expect(highlighted).toHaveCount(0);
     await expect.poll(outline).toBe("Bag -Soap Map");
-    await touchDrag(1, -40);
+    // A subitem that is only picked up, and a drag that the browser cancels.
+    await touchDrag(page, rows.nth(1), { beforeDrop: () => showsParent("Bag"), end: "pointercancel" });
+    await expect(highlighted).toHaveCount(0);
+    await touchDrag(page, rows.nth(1), { dx: -40, beforeDrop: () => expect(highlighted).toHaveCount(0) });
     await expect.poll(outline).toBe("Bag Soap Map");
 
     const last = (await rows.nth(2).boundingBox())!;
-    await touchDrag(0, 40, last.y + last.height * 0.8);
+    await touchDrag(page, rows.nth(0), {
+      dx: 40,
+      toY: last.y + last.height * 0.8,
+      beforeDrop: () => showsParent("Map"),
+    });
+    await expect(highlighted).toHaveCount(0);
     await expect.poll(outline).toBe("Soap Map -Bag");
   });
 });

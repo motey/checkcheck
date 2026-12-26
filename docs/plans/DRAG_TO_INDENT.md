@@ -60,7 +60,7 @@ Changed in `dropLevel()` (the `inPlace` branch) and `planDrop()`. At the end of 
 group the item still does not adopt hidden checked subitems. Hidden ones between it and the
 next shown subitem do go along, as in the menu.
 
-### 2. Highlight the item it will belong to
+### 2. Highlight the item it will belong to (done)
 
 While the dragged row is a subitem, the row of its item is highlighted. It lies above the
 finger, and it says what the indentation means.
@@ -73,6 +73,14 @@ finger, and it says what the indentation means.
   `currentColor`, not from a fixed color. No layout change, or the drag gets confused.
 * FormKit puts its own classes on the `<li>`, and a class binding would wipe them. Use a
   data attribute, or style the row inside.
+
+Built as `dropParent()` in `utils/itemTree.ts` and `data-drop-parent` in `ItemList.vue`, on
+the `<li>` of the item or on the context line. A unit test compares it with the real drop
+for every card of up to four rows. It found one bug of the spike, fixed in `planDrop()`: an
+item with subitems, moved away and back, showed the indent but the drop wrote nothing.
+
+The context line sits in the `<li>` of the first shown subitem. If that row is dragged, the
+line moves along, right above the finger, and is highlighted there.
 
 ### 3. Guide lines for the two levels
 

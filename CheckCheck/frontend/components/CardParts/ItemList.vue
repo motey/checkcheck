@@ -3,14 +3,15 @@
     <!-- v-show, not a class: FormKit puts its own classes on the <li>, and a class
          binding would wipe them. -->
     <li v-for="item in draggableItems" :key="item.id" v-show="!foldedRows.has(item.id)" :data-row-id="item.id"
-      :aria-level="levelOf(item.id) + 1"
+      :aria-level="levelOf(item.id) + 1" :data-drop-parent="item.id === dropParentId || undefined"
       class="px-0 py-0 sm:px-0 sm:py-0 md:px-0 md:py-0 lg:px-0 lg:py-0">
       <!-- The row itself is the surface's business: the authed card wraps
            CardPartsItemRow in its store-coupled CheckListItem, the public viewer
            in its own anonymous adapter. Both get the same <li>, the same drag
            wiring and the same ref registration. -->
       <CardPartsSectionTitle v-if="rowsById.get(item.id)?.sectionTitle" :heading="rowsById.get(item.id)!.sectionTitle!" />
-      <CardPartsSubitemContext v-if="rowsById.get(item.id)?.contextParent" class="pl-7" :parent="rowsById.get(item.id)!.contextParent!" />
+      <CardPartsSubitemContext v-if="rowsById.get(item.id)?.contextParent" class="subitem-context pl-7" :parent="rowsById.get(item.id)!.contextParent!"
+        :data-drop-parent="rowsById.get(item.id)!.contextParent!.id === dropParentId || undefined" />
       <slot name="item" :item="item" :level="levelOf(item.id)" :can-indent="rowsById.get(item.id)?.canIndent ?? false"
         :register-ref="(el: any) => registerItemRef(item.id, el)" />
     </li>
@@ -30,7 +31,7 @@ import { useDragAndDrop } from "@formkit/drag-and-drop/vue";
 import { animations, parents, type DragState } from "@formkit/drag-and-drop";
 import { computed, onBeforeUnmount, provide, ref } from "vue";
 import type { PropType } from "vue";
-import { dropLevel, gestureLevel, isHeading, type ItemLevel, type ItemRow } from "@/utils/itemTree";
+import { dropLevel, dropParent, gestureLevel, isHeading, type ItemLevel, type ItemRow } from "@/utils/itemTree";
 
 const props = defineProps({
   // What to show, from itemRows() in utils/itemTree.ts.
@@ -59,10 +60,18 @@ let dragInProgress = false;
 const dropCount = ref(0);
 
 const rowsById = computed(() => new Map(props.rows.map((row) => [row.item.id, row])));
+const shownOrder = () => draggableItems.value.map((item) => item.id);
 const levelOf = (id: string) =>
   id === draggedId.value
-    ? dropLevel(props.rows, draggableItems.value.map((item) => item.id), id, wantedLevel.value)
+    ? dropLevel(props.rows, shownOrder(), id, wantedLevel.value)
     : rowsById.value.get(id)?.level ?? 0;
+// The item the dragged one will belong to. Its row is highlighted, or the context line
+// that stands for it when it is in the other list.
+const dropParentId = computed(() =>
+  draggedId.value === null
+    ? null
+    : dropParent(props.rows, shownOrder(), draggedId.value, wantedLevel.value)?.id ?? null
+);
 
 // Dragging sideways indents and outdents. The drag and drop library only knows the
 // order, so the pointer is followed here: `dragover` while the browser drags (mouse),
@@ -213,5 +222,18 @@ const [ItemsView, draggableItems] = useDragAndDrop(checklistItems, {
   background-color: rgb(0 0 0 / 0.06);
   border-radius: 0.375rem;
   transition: background-color 0.12s ease;
+}
+/* The item the dragged one will belong to. From the text color, which fits every card
+   color. Nothing here may change the layout, or the drag gets confused. */
+:deep(.checklist-item-row),
+.subitem-context {
+  transition: background-color 0.12s ease, box-shadow 0.12s ease, opacity 0.12s ease;
+}
+[data-drop-parent] :deep(.checklist-item-row),
+.subitem-context[data-drop-parent] {
+  background-color: color-mix(in srgb, currentColor 16%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, currentColor 55%, transparent);
+  border-radius: 0.375rem;
+  opacity: 1;
 }
 </style>

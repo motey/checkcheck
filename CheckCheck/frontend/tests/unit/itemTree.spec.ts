@@ -4,8 +4,10 @@ import { describe, expect, it } from "vitest";
 import {
   buildItemTree,
   dropLevel,
+  dropParent,
   gestureLevel,
   itemGroup,
+  isHeading,
   itemRows,
   planAddAfter,
   planDrop,
@@ -186,6 +188,8 @@ describe("dragging sideways", () => {
     expect(planDrop(items, ["A", "a", "B"], "a", 0)).toEqual([{ id: "a", indentation: 0 }]);
     expect(planDrop(items, ["A", "a", "B"], "B", 0)).toEqual([]);
     expect(planDrop(items, ["A", "a", "B"], "A", 1)).toEqual([]);
+    // Moved away and back: its own subitem, folded away, is above it in the list now.
+    expect(after(card("A B -b C"), planDrop(card("A B -b C"), ["A", "b", "B", "C"], "B", 1))).toBe("A -B -b C");
   });
 
   it("lets the pointer decide at the end of a group and below a normal item", () => {
@@ -233,6 +237,69 @@ describe("dragging sideways", () => {
     // The item of a is hidden: a keeps its level unless it is dragged out.
     expect(dropAt("X A* -a B", "a", "X", 1, false)).toBe("X A* -a B");
     expect(dropAt("X A* -a B", "a", "X", 0, false)).toBe("X A* a B");
+  });
+});
+
+describe("dropParent", () => {
+  const parentOf = (text: string, moved: string, shown: string, wanted: ItemLevel, checked: boolean | null = null) =>
+    dropParent(itemRows(card(text), checked), shown.split(" "), moved, wanted)?.id ?? null;
+
+  it("names the item above, also one that is in the other list", () => {
+    expect(parentOf("A -a B", "a", "A a B", 1)).toBe("A");
+    expect(parentOf("A -a B", "a", "A a B", 0)).toBeNull();
+    expect(parentOf("A -a B", "B", "A a B", 1)).toBe("A");
+    expect(parentOf("A* -a -b B", "b", "a b B", 1, false)).toBe("A");
+    expect(parentOf("X A* -a B", "a", "X a B", 1, false)).toBe("A");
+    expect(parentOf("X A* -a B", "a", "X B a", 1, false)).toBe("B");
+    // Its own subitem, folded away, is still in the list above it.
+    expect(parentOf("A B -b C", "B", "A b B C", 1)).toBe("A");
+  });
+
+  it("is always the item it belongs to after the drop", () => {
+    // Every card of up to four rows of these kinds, every list, every place.
+    const kinds = ["item", "item*", "sub", "sub*", "heading", "collapsed"];
+    const wrong: string[] = [];
+    let highlighted = 0;
+    const check = (cardKinds: string[]) => {
+      const items = cardKinds.map((kind, i) => ({
+        id: `${i}`,
+        kind: kind === "heading" || kind === "collapsed" ? "heading" : "item",
+        collapsed: kind === "collapsed",
+        position: { index: i + 1, indentation: kind.startsWith("sub") ? 1 : 0 },
+        state: { checked: kind.endsWith("*") },
+      }));
+      for (const checked of [null, false, true]) {
+        const rows = itemRows(items, checked);
+        for (const { item: moved } of rows) {
+          const others = rows.map((r) => r.item.id).filter((id) => id !== moved.id);
+          for (let slot = 0; slot <= others.length; slot++) {
+            const shown = [...others.slice(0, slot), moved.id, ...others.slice(slot)];
+            for (const wanted of [0, 1] as const) {
+              const parent = dropParent(rows, shown, moved.id, wanted)?.id ?? null;
+              const writes = planDrop(items, shown, moved.id, wanted);
+              const dropped = items.map((it) => {
+                const { id: _id, ...pos } = writes.find((w) => w.id === it.id) ?? { id: it.id };
+                return { ...it, position: { ...it.position, ...pos } };
+              });
+              const real = buildItemTree(dropped).find((n) => n.item.id === moved.id)!.parent?.id ?? null;
+              const level = dropLevel(rows, shown, moved.id, wanted);
+              if (parent !== real || (parent !== null) !== (level === 1) || (parent && isHeading(moved))) {
+                wrong.push(`${cardKinds} (${checked}): ${moved.id} in ${shown}, ${wanted}: ${parent}, not ${real}`);
+              }
+              if (!parent) continue;
+              highlighted++;
+              // The list shows it, as a row or as the context line of one.
+              const places = rows.filter((r) => r.item.id === parent || r.contextParent?.id === parent);
+              if (places.length !== 1) wrong.push(`${cardKinds} (${checked}): ${parent} shown ${places.length} times`);
+            }
+          }
+        }
+      }
+      if (cardKinds.length < 4) for (const kind of kinds) check([...cardKinds, kind]);
+    };
+    check([]);
+    expect(wrong).toEqual([]);
+    expect(highlighted).toBeGreaterThan(1000);
   });
 });
 

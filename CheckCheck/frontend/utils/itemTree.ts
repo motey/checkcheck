@@ -308,6 +308,23 @@ export function dropLevel<T extends TreeItem>(
   return insideGroup && !moved.hasSubitems ? 1 : wanted;
 }
 
+/** The item that an item dropped like that belongs to; null if it is a normal item then. */
+export function dropParent<T extends TreeItem>(
+  nodes: readonly ItemNode<T>[],
+  shownOrder: readonly string[],
+  movedId: string,
+  wanted: ItemLevel
+): T | null {
+  if (dropLevel(nodes, shownOrder, movedId, wanted) === 0) return null;
+  const { order, inPlace } = dragOrders(nodes, shownOrder, movedId);
+  const find = (id: string | undefined) => nodes.find((n) => n.item.id === id);
+  const moved = find(movedId)!;
+  // The row above can belong to others when its own item is in the other list.
+  if (inPlace && moved.parent) return moved.parent;
+  const above = find(order[order.indexOf(movedId) - 1]);
+  return above ? above.parent ?? above.item : null;
+}
+
 /**
  * Drop: `shownOrder` is what the list shows after `movedId` was dragged to its new
  * place (its subitems, hidden while dragging, may be anywhere in it).
@@ -355,7 +372,7 @@ export function planDrop<T extends TreeItem>(
   const atLevel = block.map((n) => (n === moved ? { ...n, level } : n));
   if (dragOrders(nodes, shownOrder, movedId).inPlace) {
     if (level === moved.level) return [];
-    if (level === 1) return planIndent(items, shownOrder, movedId);
+    if (level === 1) return planIndent(items, shown, movedId);
     const next = nodes.find((n) => n.item.id === shown[slot + 1]);
     if (next?.parent && next.parent.id === moved.parent!.id) return planOutdent(items, movedId);
     // The last one shown of its group: behind the hidden ones, it must not adopt them.
