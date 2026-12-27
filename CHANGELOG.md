@@ -5,6 +5,13 @@ on [Keep a Changelog](https://keepachangelog.com/); dates are ISO-8601.
 
 ## [Unreleased]
 
+## [1.2.0-beta.4] - 2026-12-27
+
+### Fixed
+
+- The buttons at the bottom of a card fit in one row again. With the new image button they
+  took two rows on narrow cards.
+
 ## [1.2.0-beta.3] - 2026-12-27
 
 Cards can have images. There is one database migration, which runs by itself at the first

@@ -1,14 +1,17 @@
 <template>
-  <div class="flex justify-center">
-    <UButtonGroup>
-      <CheckListFooterButtonRestore v-if="isArchived" :checkListId="checkListId" />
-      <CheckListFooterButtonArchive :checkListId="checkListId" />
-      <CheckListFooterButtonColor :checkListId="checkListId" />
-      <CheckListFooterButtonAddImage :checkListId="checkListId" />
-      <CheckListFooterButtonShare :checkListId="checkListId" />
-      <CheckListFooterLabelsSelect :checkListId="checkListId" />
-      <CheckListFooterButtonMoreOptionsMenu :checkListId="checkListId" />
-    </UButtonGroup>
+  <!-- Always one row: the buttons share the width and get narrower on a small card
+       (seven of them on an archived one), up to their normal 40px when there is room. -->
+  <div
+    data-testid="card-toolbar"
+    class="flex justify-center [&>button]:flex-1 [&>button]:min-w-0 [&>button]:max-w-10 [&>button]:px-0 [&>button]:justify-center"
+  >
+    <CheckListFooterButtonRestore v-if="isArchived" :checkListId="checkListId" />
+    <CheckListFooterButtonArchive :checkListId="checkListId" />
+    <CheckListFooterButtonColor :checkListId="checkListId" />
+    <CheckListFooterButtonAddImage :checkListId="checkListId" />
+    <CheckListFooterButtonShare :checkListId="checkListId" />
+    <CheckListFooterLabelsSelect :checkListId="checkListId" />
+    <CheckListFooterButtonMoreOptionsMenu :checkListId="checkListId" />
   </div>
 </template>
 
