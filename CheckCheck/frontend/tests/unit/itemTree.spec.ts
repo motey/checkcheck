@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildItemTree,
+  dropInSection,
   dropLevel,
   dropLevels,
   dropParent,
@@ -277,7 +278,7 @@ describe("dropParent", () => {
     expect(parentOf("A B -b C", "B", "A b B C", 1)).toBe("A");
   });
 
-  it("is always the item it belongs to after the drop", () => {
+  it("is always the item it belongs to after the drop, like the section", () => {
     // Every card of up to four rows of these kinds, every list, every place.
     const kinds = ["item", "item*", "sub", "sub*", "heading", "collapsed"];
     const wrong: string[] = [];
@@ -303,7 +304,11 @@ describe("dropParent", () => {
                 const { id: _id, ...pos } = writes.find((w) => w.id === it.id) ?? { id: it.id };
                 return { ...it, position: { ...it.position, ...pos } };
               });
-              const real = buildItemTree(dropped).find((n) => n.item.id === moved.id)!.parent?.id ?? null;
+              const node = buildItemTree(dropped).find((n) => n.item.id === moved.id)!;
+              const real = node.parent?.id ?? null;
+              if (!isHeading(moved) && dropInSection(rows, shown, moved.id) !== !!node.heading) {
+                wrong.push(`${cardKinds} (${checked}): ${moved.id} in ${shown}, ${wanted}: section, not ${!!node.heading}`);
+              }
               const level = dropLevel(rows, shown, moved.id, wanted);
               if (parent !== real || (parent !== null) !== (level === 1) || (parent && isHeading(moved))) {
                 wrong.push(`${cardKinds} (${checked}): ${moved.id} in ${shown}, ${wanted}: ${parent}, not ${real}`);

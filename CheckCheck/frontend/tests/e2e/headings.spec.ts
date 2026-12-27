@@ -284,6 +284,70 @@ test.describe("headings", () => {
     await expect.poll(() => serverOutline(page, card.id)).toBe("Milk #Bath Bag -Soap Bread");
   });
 
+  test("items below a heading are indented, also while dragged, and the lines follow", async ({ page }) => {
+    const card = await makeCard(page, "Milk #Bath Bag -Soap Old* #Food Bread");
+    /** Where the checkboxes start, relative to the one of Milk. */
+    const starts = async (root: Locator, ...texts: string[]) => {
+      const left = async (text: string) => (await row(root, text).getByRole("checkbox").boundingBox())!.x;
+      const milk = await left("Milk");
+      return Promise.all(texts.map(async (text) => Math.round((await left(text)) - milk)));
+    };
+    await page.goto("/");
+    await expect(preview(page, card.name)).toBeVisible();
+    expect(await starts(preview(page, card.name), "Bag", "Soap", "Bread")).toEqual([12, 36, 12]);
+
+    const dialog = await openCard(page, card.name);
+    await expect.poll(() => shownOutline(dialog)).toBe("Milk #Bath Bag -Soap #Food Bread [Bath] Old*");
+    expect(await starts(dialog, "Bag", "Soap", "Bread", "Old")).toEqual([12, 36, 12, 12]);
+
+    const list = dialog.locator("ul.item-list").first();
+    /** For each row of the open list, how far the first line is from a level 0 checkbox. */
+    const gaps = () =>
+      list.evaluate((el) =>
+        [...el.querySelectorAll<HTMLElement>(":scope > [data-row-id]")].map((li) => {
+          const root = li.firstElementChild!;
+          const style = getComputedStyle(root);
+          if (!style.backgroundImage.includes("gradient")) return "none";
+          const checkbox = li.querySelector("[role=checkbox]")!.getBoundingClientRect().left;
+          const step = li.querySelector('[data-level="1"]') ? 24 : 0;
+          return Math.round(checkbox - step - root.getBoundingClientRect().left - parseFloat(style.backgroundPositionX));
+        })
+      );
+    /** Hold `text` over the middle of `target`. */
+    const hold = async (text: string, target: string) => {
+      const handle = (await row(dialog, text).locator(".list-item-drag-handle").boundingBox())!;
+      const x = handle.x + handle.width / 2;
+      const y = handle.y + handle.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 2, y + 3, { steps: 5 });
+      const to = (await row(dialog, target).boundingBox())!;
+      await page.mouse.move(x, to.y + to.height / 2, { steps: 20 });
+    };
+
+    // Out of its section: at the edge before the drop. Every item has the lines in its
+    // own columns, the headings have none.
+    await hold("Bread", "Milk");
+    await expect.poll(() => shownOutline(dialog)).toBe("Bread Milk #Bath Bag -Soap #Food [Bath] Old*");
+    await expect.poll(() => starts(dialog, "Bread", "Bag")).toEqual([0, 12]);
+    expect(await gaps()).toEqual([7, 7, "none", 7, 7, "none"]);
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expect.poll(() => starts(dialog, "Bread")).toEqual([12]);
+
+    // And into one.
+    const milkBefore = (await row(dialog, "Milk").getByRole("checkbox").boundingBox())!.x;
+    await hold("Milk", "Bag");
+    await expect.poll(() => shownOutline(dialog)).toBe("#Bath Bag -Milk -Soap #Food Bread [Bath] Old*");
+    // In the middle of a group it is a subitem.
+    await expect
+      .poll(async () => Math.round((await row(dialog, "Milk").getByRole("checkbox").boundingBox())!.x - milkBefore))
+      .toBe(36);
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expect.poll(() => serverOutline(page, card.id)).toBe("Milk #Bath Bag -Soap Old* #Food Bread");
+  });
+
   test("the section menu only touches its own section", async ({ page }) => {
     const card = await makeCard(page, "Milk* #Bath Bag -Soap #Food Bread");
     const dialog = await openCard(page, card.name);

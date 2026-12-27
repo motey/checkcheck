@@ -356,8 +356,9 @@ test.describe("subitems", () => {
     await expect.poll(() => guides(dialog)).toBe("faint strong");
     // Each just before the checkboxes of its level.
     const gaps = await dialog.locator("ul.item-list").first().evaluate((list) => {
-      const left = list.getBoundingClientRect().left;
-      const lines = getComputedStyle(list).backgroundPositionX.split(",").map(parseFloat);
+      const row = list.querySelector("[data-row-id] > *")!;
+      const left = row.getBoundingClientRect().left;
+      const lines = getComputedStyle(row).backgroundPositionX.split(",").map(parseFloat);
       const start = (level: number) =>
         list.querySelector(`[data-level="${level}"] [role=checkbox]`)!.getBoundingClientRect().left - left;
       return [start(0) - lines[0]!, start(1) - lines[1]!];

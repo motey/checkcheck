@@ -1,10 +1,11 @@
 <template>
-  <ul ref="ItemsView" @pointerdown.capture="onPress" :style="{ '--guide-x': `${guide.x}px`, '--guide-end': `${guide.end}px` }"
+  <ul ref="ItemsView" @pointerdown.capture="onPress" :style="{ '--guide-x': `${guideX}px` }"
     :data-guide-0="guides[0]" :data-guide-1="guides[1]" class="item-list px-0 py-0 sm:px-0 sm:py-0 md:px-0 md:py-0 lg:px-0 lg:py-0">
     <!-- v-show, not a class: FormKit puts its own classes on the <li>, and a class
          binding would wipe them. -->
     <li v-for="item in draggableItems" :key="item.id" v-show="!foldedRows.has(item.id)" :data-row-id="item.id"
       :aria-level="levelOf(item.id) + 1" :data-drop-parent="item.id === dropParentId || undefined"
+      :data-in-section="isInSection(item.id) || undefined" :data-heading="isHeading(item) || undefined"
       class="px-0 py-0 sm:px-0 sm:py-0 md:px-0 md:py-0 lg:px-0 lg:py-0">
       <!-- The row itself is the surface's business: the authed card wraps
            CardPartsItemRow in its store-coupled CheckListItem, the public viewer
@@ -32,7 +33,7 @@ import { useDragAndDrop } from "@formkit/drag-and-drop/vue";
 import { animations, parents, type DragState } from "@formkit/drag-and-drop";
 import { computed, onBeforeUnmount, provide, ref, watch } from "vue";
 import type { PropType } from "vue";
-import { dropLevel, dropLevels, dropParent, gestureLevel, isHeading, type ItemLevel, type ItemRow } from "@/utils/itemTree";
+import { dropInSection, dropLevel, dropLevels, dropParent, gestureLevel, inSection, isHeading, type ItemLevel, type ItemRow } from "@/utils/itemTree";
 import { touchHold } from "@/utils/touchHold";
 
 const props = defineProps({
@@ -68,6 +69,14 @@ const levelOf = (id: string) =>
   id === draggedId.value
     ? dropLevel(props.rows, shownOrder(), id, wantedLevel.value)
     : rowsById.value.get(id)?.level ?? 0;
+// The dragged item takes on the indentation of the section it is in at the moment.
+const isInSection = (id: string) => {
+  const row = rowsById.value.get(id);
+  // Without a row it was deleted elsewhere during the drag.
+  return row && id === draggedId.value && !isHeading(row.item)
+    ? dropInSection(props.rows, shownOrder(), id)
+    : inSection(row);
+};
 // The item the dragged one will belong to. Its row is highlighted, or the context line
 // that stands for it when it is in the other list.
 const dropParentId = computed(() =>
@@ -85,19 +94,15 @@ const guides = computed<Partial<Record<ItemLevel, "active" | "possible">>>(() =>
     dropLevels(props.rows, shownOrder(), id).map((level) => [level, level === active ? "active" : "possible"])
   );
 });
-// Where the checkboxes of normal items start, and the height of the add row, which gets no
-// lines. Keeps its value after the drop, for the lines that fade out.
-const guide = ref({ x: 0, end: 0 });
+// Where the checkbox of a normal item starts in its row. Keeps its value after the drop,
+// for the lines that fade out.
+const guideX = ref(0);
 function measureGuides(id: string) {
-  const list = ItemsView.value;
-  const row = list?.querySelector(`:scope > [data-row-id="${CSS.escape(id)}"] .checklist-item-row`);
+  const row = ItemsView.value?.querySelector(`:scope > [data-row-id="${CSS.escape(id)}"] .checklist-item-row`);
   const checkbox = row?.querySelector('[role="checkbox"]');
-  if (!list || !row || !checkbox) return; // a heading
+  if (!row || !checkbox) return; // a heading
   const indent = parseFloat(getComputedStyle(row).paddingLeft);
-  guide.value = {
-    x: checkbox.getBoundingClientRect().left - list.getBoundingClientRect().left - indent,
-    end: list.querySelector(":scope > .no-drag")?.getBoundingClientRect().height ?? 0,
-  };
+  guideX.value = checkbox.getBoundingClientRect().left - row.getBoundingClientRect().left - indent;
 }
 
 // Dragging sideways indents and outdents. The drag and drop library only knows the
@@ -270,8 +275,10 @@ const [ItemsView, draggableItems] = useDragAndDrop(checklistItems, {
 </script>
 
 <style scoped>
-/* The lines for the two levels while an item is dragged. A background, because FormKit
-   takes every element in the list for an item. They run in the gap before the checkboxes,
+/* The lines for the two levels while an item is dragged. They run through the whole list,
+   so that a finger never covers them all. Each row paints its own piece, because the
+   items below a heading are indented; the headings have none, and neither has the copy
+   under the finger. They run in the gap before the checkboxes,
    which for subitems is also the gap between checkbox and text of the normal items.
    Gradients do not animate, but registered numbers do. */
 @property --guide-0 {
@@ -287,17 +294,17 @@ const [ItemsView, draggableItems] = useDragAndDrop(checklistItems, {
 .item-list {
   --guide-color-0: color-mix(in srgb, currentColor var(--guide-0), transparent);
   --guide-color-1: color-mix(in srgb, currentColor var(--guide-1), transparent);
+  transition: --guide-0 0.15s ease, --guide-1 0.15s ease;
+}
+.item-list > [data-row-id]:not([data-heading], #dnd-dragged-node-clone) > :deep(:not([data-testid="section-title"])) {
   background-image:
     linear-gradient(var(--guide-color-0), var(--guide-color-0)),
     linear-gradient(var(--guide-color-1), var(--guide-color-1));
-  /* Without the padding that useDragFold adds. */
-  background-origin: content-box;
-  background-size: 2px calc(100% - var(--guide-end));
+  background-size: 2px 100%;
   background-position:
     calc(var(--guide-x) - 7px) 0,
     calc(var(--guide-x) + 1.5rem - 7px) 0; /* 1.5rem: pl-6 of the subitem rows */
   background-repeat: no-repeat;
-  transition: --guide-0 0.15s ease, --guide-1 0.15s ease;
 }
 .item-list[data-guide-0] { --guide-0: 30%; }
 .item-list[data-guide-1] { --guide-1: 30%; }
