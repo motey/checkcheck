@@ -33,6 +33,7 @@ import { animations, parents, type DragState } from "@formkit/drag-and-drop";
 import { computed, onBeforeUnmount, provide, ref, watch } from "vue";
 import type { PropType } from "vue";
 import { dropLevel, dropLevels, dropParent, gestureLevel, isHeading, type ItemLevel, type ItemRow } from "@/utils/itemTree";
+import { touchHold } from "@/utils/touchHold";
 
 const props = defineProps({
   // What to show, from itemRows() in utils/itemTree.ts.
@@ -264,7 +265,7 @@ const [ItemsView, draggableItems] = useDragAndDrop(checklistItems, {
     void unfold(draggedItem.id);
   },
   draggable: (el) => props.enableDrag && !(el && el.classList.contains('no-drag')),
-  plugins: [animations(), dragStartPlugin],
+  plugins: [animations(), touchHold, dragStartPlugin],
 });
 </script>
 

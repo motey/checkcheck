@@ -26,6 +26,7 @@ import type { PropType } from "vue";
 import { useDragAndDrop } from "@formkit/drag-and-drop/vue";
 import { animations } from "@formkit/drag-and-drop";
 import { sortImages, type ImageAccess } from "@/utils/cardImages";
+import { touchHold } from "@/utils/touchHold";
 
 const props = defineProps({
   images: { type: Array as PropType<CardImageType[]>, required: true },
@@ -45,7 +46,7 @@ const [grid, tiles] = useDragAndDrop<CardImageType>([...sorted.value], {
   longPress: true,
   longPressDuration: 250,
   longPressClass: "dnd-longpress",
-  plugins: [animations()],
+  plugins: [animations(), touchHold],
   onDragstart: () => {
     dragging = true;
   },

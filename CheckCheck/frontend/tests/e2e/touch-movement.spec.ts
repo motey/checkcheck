@@ -86,6 +86,24 @@ async function touchHold(page: Page, loc: Locator, holdMs: number): Promise<bool
   return armed;
 }
 
+/** The hold that arms the drag, as a phone reports it: with moves of 0 px. */
+async function rest(page: Page, at: { x: number; y: number }, ms = 350) {
+  await page.evaluate(
+    async ({ x, y, ms }) => {
+      for (const end = performance.now() + ms; performance.now() < end; ) {
+        document.elementFromPoint(x, y)!.dispatchEvent(
+          new PointerEvent("pointermove", {
+            pointerType: "touch", pointerId: 1, isPrimary: true,
+            clientX: x, clientY: y, bubbles: true, cancelable: true, composed: true,
+          })
+        );
+        await new Promise((resolve) => setTimeout(resolve, 16));
+      }
+    },
+    { ...at, ms }
+  );
+}
+
 /** Record the calls of navigator.vibrate. Call it before the page loads; returns the calls since the last look. */
 async function recordBuzzes(page: Page) {
   await page.addInitScript(() => {
@@ -104,7 +122,9 @@ async function recordBuzzes(page: Page) {
 async function touchDrag(
   page: Page,
   row: Locator,
-  { dx = 0, back = false, toY, beforeDrop, end = "pointerup" }: {
+  { dx = 0, back = false, toY, beforeDrop, end = "pointerup", handle }: {
+    /** Where to press, the drag handle of the row by default. */
+    handle?: Locator;
     dx?: number;
     back?: boolean;
     toY?: number;
@@ -112,7 +132,7 @@ async function touchDrag(
     end?: "pointerup" | "pointercancel";
   }
 ) {
-  const at = await centre(row.locator(".list-item-drag-handle"));
+  const at = await centre(handle ?? row.locator(".list-item-drag-handle"));
   const send = (type: string, x: number, y: number) =>
     page.evaluate(
       ({ type, x, y }) =>
@@ -125,8 +145,7 @@ async function touchDrag(
       { type, x, y }
     );
   await send("pointerdown", at.x, at.y);
-  // The hold that arms the drag.
-  await page.waitForTimeout(350);
+  await rest(page, at);
   const endY = toY ?? at.y;
   for (let i = 1; i <= 10; i++) {
     await send("pointermove", at.x + (dx * i) / 10, at.y + ((endY - at.y) * i) / 10);
@@ -190,6 +209,66 @@ test.describe("touch movement", () => {
 
     // A press-and-hold past the threshold arms the drag (adds .dnd-longpress).
     expect(await touchHold(page, card, 400), "press-hold should arm the drag").toBe(true);
+  });
+
+  test("a card dragged by touch keeps its new place", async ({ page }) => {
+    const stamp = Date.now();
+    const names = ["C", "B", "A"].map((letter) => `Touch-Board-${letter}-${stamp}`);
+    for (const name of names) cleanup.push((await apiPost(page, "/api/checklist", { name })).id);
+    await page.goto("/");
+    const cards = page
+      .locator("[data-testid=checklist-board] > li[data-card-id]:not(#dnd-dragged-node-clone)")
+      .filter({ hasText: String(stamp) });
+    const titles = cards.locator("[data-testid=card-title]");
+    const order = (letters: string) => [...letters].map((letter) => `Touch-Board-${letter}-${stamp}`);
+    await expect(titles).toHaveText(order("ABC"));
+
+    // Two columns: straight down from the first to the third.
+    const third = (await cards.nth(2).boundingBox())!;
+    const saved = page.waitForResponse((r) => r.request().method() !== "GET" && r.url().includes("/api/checklist"));
+    await touchDrag(page, cards.nth(0), {
+      handle: cards.nth(0).locator("[data-testid=card-title]"),
+      toY: third.y + third.height * 0.7,
+      beforeDrop: () => expect(titles).toHaveText(order("BCA")),
+    });
+    expect((await saved).ok()).toBe(true);
+    await page.reload();
+    await expect(titles).toHaveText(order("BCA"));
+  });
+
+  test("a swipe that starts on a card does not leave it picked up", async ({ page }) => {
+    const name = `Touch-Swipe-${Date.now()}`;
+    cleanup.push((await apiPost(page, "/api/checklist", { name })).id);
+    await page.goto("/");
+    const card = page.locator("[data-testid=checklist-board] > li").filter({ hasText: name });
+    const at = await centre(card);
+    const send = (type: string, dy = 0) =>
+      card.evaluate(
+        (el, { type, x, y }) =>
+          el.dispatchEvent(
+            new PointerEvent(type, {
+              pointerType: "touch", pointerId: 1, isPrimary: true,
+              clientX: x, clientY: y, bubbles: true, cancelable: true, composed: true,
+            })
+          ),
+        { type, x: at.x, y: at.y + dy }
+      );
+    const picked = page.locator(".dnd-longpress, #dnd-dragged-node-clone");
+    // The browser takes the touch for scrolling while it still counts as resting.
+    await send("pointerdown");
+    await send("pointermove", 5);
+    await send("pointercancel");
+    await page.waitForTimeout(300);
+    await expect(picked).toHaveCount(0);
+    // Nor does the next touch drag without a hold.
+    await send("pointerdown");
+    await send("pointermove", 30);
+    await expect(picked).toHaveCount(0);
+    // A swipe does not become a hold later.
+    await page.waitForTimeout(300);
+    await send("pointermove", 31);
+    await expect(picked).toHaveCount(0);
+    await send("pointerup", 31);
   });
 
   test("dragging a heading by touch folds the items away until the drop", async ({ page }) => {
