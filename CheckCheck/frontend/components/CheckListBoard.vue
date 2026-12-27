@@ -166,6 +166,7 @@ import { animations } from "@formkit/drag-and-drop";
 import type { DragendEventData } from "@formkit/drag-and-drop";
 import { vElementVisibility } from "@vueuse/components";
 import { useDebounceFn, usePreferredReducedMotion } from "@vueuse/core";
+import { touchHold } from "@/utils/touchHold";
 import { useAppRoute } from "~/composables/useAppRoute";
 import { useCreateCheckList } from "~/composables/useCreateCheckList";
 import {
@@ -266,7 +267,7 @@ const dragOptions = () => ({
   longPress: true,
   longPressDuration: 250,
   longPressClass: "dnd-longpress",
-  plugins: [animations()],
+  plugins: [animations(), touchHold],
 });
 
 const [pinnedBoard, dragPinned] = useDragAndDrop<CheckListType>([], dragOptions());

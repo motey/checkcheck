@@ -5,7 +5,7 @@
     "": {
       "name": "nuxt-app",
       "dependencies": {
-        "@formkit/drag-and-drop": "0.6.2",
+        "@formkit/drag-and-drop": "0.9.0",
         "@iconify-json/lucide": "^1.2.151",
         "@iconify/iconify": "^3.1.1",
         "@iconify/json": "^2.2.553",
@@ -337,7 +337,7 @@
 
     "@floating-ui/vue": ["@floating-ui/vue@2.0.1", "", { "dependencies": { "@floating-ui/dom": "^1.8.0", "@floating-ui/utils": "^0.2.12" }, "peerDependencies": { "vue": ">=3.3.0" } }, "sha512-043dyEKD9TDSfz080YH2vobubgg+NIo/9Fw4RAl7sEMpD8Am1DNrrSTl/GpMBjyGHoD/FbJY2QLawY+HSQsEIA=="],
 
-    "@formkit/drag-and-drop": ["@formkit/drag-and-drop@0.6.2", "", { "peerDependencies": { "@marko/runtime-tags": ">=6.0.166" }, "optionalPeers": ["@marko/runtime-tags"] }, "sha512-pMyjGWfgoG7kk5v6BHmjzKJArFF8rWxON0WuvNKq7YmmOGiD9tE1ZYc1v5G0wfBr1hDtC4SLCxI7Pj01mWrDog=="],
+    "@formkit/drag-and-drop": ["@formkit/drag-and-drop@0.9.0", "", { "peerDependencies": { "@marko/runtime-tags": ">=6.0.166" }, "optionalPeers": ["@marko/runtime-tags"] }, "sha512-kZUpre39XIqCVlNpunuWR8BxwEdEiJ7dxU24hj//diWJfUksjJBrd9bWXHZaEKfcoJhu8ro6aI7Inpc/SiyT4A=="],
 
     "@iconify-json/lucide": ["@iconify-json/lucide@1.2.151", "", { "dependencies": { "@iconify/types": "*" } }, "sha512-OCp+cNzynOlOI7zHq8bFGhBBzmSSWFICvOSTxZrajhFJC4YizvlLiBJMbaLzzlpMaGRidmZmAA8GpovoDKiy/w=="],
 

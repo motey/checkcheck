@@ -5,6 +5,14 @@ on [Keep a Changelog](https://keepachangelog.com/); dates are ISO-8601.
 
 ## [Unreleased]
 
+## [1.2.0-beta.5] - 2026-12-27
+
+### Fixed
+
+- On phones, items, cards and images can be picked up reliably again. Press and hold often
+  did nothing, or the next touch started a drag at once.
+- On phones, the new order of the cards on the board is saved after dragging a card.
+
 ## [1.2.0-beta.4] - 2026-12-27
 
 ### Fixed
