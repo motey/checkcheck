@@ -5,6 +5,12 @@ on [Keep a Changelog](https://keepachangelog.com/); dates are ISO-8601.
 
 ## [Unreleased]
 
+### Changed
+
+- Items below a heading are slightly indented, so it is easier to see which section they
+  belong to. While an item is dragged, it and the lines for the levels follow the
+  indentation of each section.
+
 ## [1.2.0-beta.5] - 2026-12-27
 
 ### Fixed

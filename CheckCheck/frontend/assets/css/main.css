@@ -249,3 +249,10 @@ mark.search-highlight {
     transform: none !important;
   }
 }
+
+/* Items below a heading are slightly indented. The small section title of the checked
+   list sits in the same <li> and stays at the edge. A margin, because the rows use their
+   padding for the subitem level. */
+[data-in-section] > :not([data-testid="section-title"]) {
+  margin-left: 0.75rem;
+}

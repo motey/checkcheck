@@ -2,7 +2,8 @@
   <!--<ul ref="ItemsView" :v-if="draggableItems" class="px-0 py-0 sm:px-0 sm:py-0 md:px-0 md:py-0 lg:px-0 lg:py-0" :class="!editModeActive ? ['max-h-52', 'overflow-hidden'] : []">-->
     
   <ul class="px-0 py-0 sm:px-0 sm:py-0 md:px-0 md:py-0 lg:px-0 lg:py-0">
-    <li v-for="{ item, level, contextParent, sectionTitle } in rows" :key="item.id" :aria-level="level + 1"
+    <li v-for="{ item, level, heading, contextParent, sectionTitle } in rows" :key="item.id" :aria-level="level + 1"
+      :data-in-section="inSection({ item, heading }) || undefined"
       class="px-0 py-0 sm:px-0 sm:py-0 md:px-0 md:py-0 lg:px-0 lg:py-0">
       <CardPartsSectionTitle v-if="sectionTitle" :heading="sectionTitle" />
       <CardPartsSubitemContext v-if="contextParent" :parent="contextParent" />
@@ -18,7 +19,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useCheckListsItemStore } from "@/stores/checklist_item";
-import { hiddenItemCount, itemRows } from "@/utils/itemTree";
+import { hiddenItemCount, inSection, itemRows } from "@/utils/itemTree";
 import type { PropType } from "vue";
 
 const checkListsItemStore = useCheckListsItemStore();

@@ -79,6 +79,11 @@ export function buildItemTree<T extends TreeItem>(items: readonly T[]): ItemNode
   });
 }
 
+/** Whether a row is an item below a heading, which is shown slightly indented. */
+export function inSection(row?: { item: TreeItem; heading: TreeItem | null }): boolean {
+  return !!row?.heading && !isHeading(row.item);
+}
+
 /** The item plus its subitems, in list order. Just the item for a subitem. */
 export function itemGroup<T extends TreeItem>(items: readonly T[], id: string): T[] {
   return buildItemTree(items)
@@ -317,6 +322,21 @@ export function dropLevels<T extends TreeItem>(
   const moved = nodes.find((n) => n.item.id === movedId);
   if (!moved || isHeading(moved.item)) return [];
   return ([0, 1] as const).filter((level) => dropLevel(nodes, shownOrder, movedId, level) === level);
+}
+
+/** Whether an item dropped where it is in `shownOrder` ends up below a heading. */
+export function dropInSection<T extends TreeItem>(
+  nodes: readonly ItemNode<T>[],
+  shownOrder: readonly string[],
+  movedId: string
+): boolean {
+  const find = (id: string | undefined) => nodes.find((n) => n.item.id === id);
+  const { order, inPlace } = dragOrders(nodes, shownOrder, movedId);
+  if (inPlace) return inSection(find(movedId));
+  const slot = order.indexOf(movedId);
+  const above = find(order[slot - 1]);
+  // At the top it joins what is below, see planDrop().
+  return above ? !!above.heading : inSection(find(order[slot + 1]));
 }
 
 /** The item that an item dropped like that belongs to; null if it is a normal item then. */
